@@ -1,0 +1,149 @@
+# lyngbak
+
+Command-line client for the [Lyngbak](https://lyngbak.com) platform: create apps, deploy from a git repository, follow logs, and manage databases, buckets, static sites, stacks, private networks and the rest of the workspace from the terminal.
+
+A single self-contained binary for macOS, Linux and Windows (amd64 and arm64).
+
+## Install
+
+**With Homebrew** (macOS and Linux):
+
+```sh
+brew install lyngbak-cloud/tap/lyngbak
+```
+
+**With Scoop** (Windows):
+
+```powershell
+scoop bucket add lyngbak https://github.com/lyngbak-cloud/scoop-bucket
+scoop install lyngbak
+```
+
+**With the install script** (macOS and Linux):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lyngbak-cloud/lyngbak-cli/main/install.sh | sh
+```
+
+It picks the archive for your machine, verifies its checksum and installs to `/usr/local/bin` (or `~/.local/bin` when that is not writable). `LYNGBAK_VERSION=v0.3.0` pins a release and `LYNGBAK_INSTALL_DIR` changes the target directory.
+
+**From a release**: download the archive for your platform from [GitHub Releases](https://github.com/lyngbak-cloud/lyngbak-cli/releases), then:
+
+```sh
+tar -xzf lyngbak_*_darwin_arm64.tar.gz lyngbak
+sudo mv lyngbak /usr/local/bin/
+lyngbak version
+```
+
+Archives are `lyngbak_<version>_<os>_<arch>.tar.gz` for `darwin` and `linux` on `amd64` and `arm64`, and `lyngbak_<version>_windows_<arch>.zip` for Windows. Every release has a `checksums.txt` (SHA-256).
+
+**From source** (Go 1.27 or newer):
+
+```sh
+git clone https://github.com/lyngbak-cloud/lyngbak-cli.git
+cd lyngbak-cli
+go build -o lyngbak ./cmd/lyngbak
+```
+
+## Get started
+
+```sh
+lyngbak login                 # approve this device in the browser; the token is stored in a 0600 file
+lyngbak whoami
+lyngbak apps create my-app
+cd ~/code/my-app
+lyngbak link my-app           # writes .lyngbak.yaml and a git remote
+lyngbak deploy                # git push over SSH, build log streamed back
+lyngbak logs -f
+```
+
+`lyngbak login` shows a one-time code and opens a Lyngbak page where you approve the device; check that the page shows the same code. The token it gets expires after 90 days, and `lyngbak logout` revokes it. Over SSH or without a desktop, add `--no-browser` and open the printed URL on any device.
+
+To use a token you already have, run `lyngbak login --paste`, or pipe it in (`pass show lyngbak | lyngbak login`). Create a personal API token at https://app.lyngbak.com/my_account#api_tokens, or a workspace token under workspace Settings → Developers. In CI, set `LYNGBAK_API_TOKEN` instead of logging in.
+
+## Commands
+
+| Area | Commands |
+| --- | --- |
+| Account and context | `login`, `logout`, `whoami`, `workspace`, `project` |
+| Apps | `apps` (create, list, get, start, stop, restart, delete), `sizes` |
+| Deploying | `link`, `deploy`, `deployments` (list, get, logs, redeploy, rollback, cancel), `logs` |
+| App configuration | `vars`, `secret-files`, `domains`, `ports`, `scale`, `health-checks`, `previews` |
+| App resources | `addons` (databases, caches, storage, backups, replicas), `cronjobs` |
+| Workspace resources | `computes`, `services`, `buckets`, `static`, `stacks` |
+| Networking | `vpcs` (subnets, attachments, `vpn` gateways, devices, routes and site connections) |
+| Admin | `webhooks`, `credentials` (registry, git), `billing` (usage, credits, limits, spend limit) |
+| Shell | `completion`, `version` |
+
+`lyngbak <command> --help` describes every command and flag.
+
+## How the CLI picks its target
+
+Commands act in one workspace and, where relevant, one project and app. Each is taken from the first of:
+
+1. a flag (`-w/--workspace`, `--project`, `--app` or the positional argument)
+2. an environment variable (`LYNGBAK_WORKSPACE`, `LYNGBAK_PROJECT`, `LYNGBAK_APP`)
+3. `.lyngbak.yaml` in the repository, written by `lyngbak link`
+4. the workspace pinned by `lyngbak login` / `lyngbak workspace use`
+5. an interactive picker, when running in a terminal
+
+A linked repository always acts in its own workspace. A flag or variable naming a different workspace than the link is refused rather than mixed.
+
+## Safety
+
+- Anything that deletes data, restarts workloads or affects live traffic asks first and names what is affected; `--yes` skips the prompt. Without a terminal and without `--yes`, the command refuses.
+- Anything that costs money shows the price and asks first.
+- Secrets returned by the API (connection strings, access keys, env var values) are masked unless you pass `--reveal`.
+- Secret input (registry tokens, pre-shared keys, VPN keys) comes from a file or a pipe, never a flag value.
+
+## Scripting
+
+- `-o json` on any list or get command prints the API objects as JSON (an array for lists). `LYNGBAK_OUTPUT=json` makes it the default for those commands. Commands that change things print text only, and refuse `-o json`.
+- Exit codes:
+
+  | Code | Meaning |
+  | --- | --- |
+  | 0 | success |
+  | 1 | other failure |
+  | 2 | usage error (unknown flag or command, wrong arguments, missing confirmation) |
+  | 3 | not authenticated |
+  | 4 | not found |
+  | 5 | permission denied |
+  | 6 | network failure or API rejection |
+  | 7 | cancelled |
+
+## Shell completion
+
+```sh
+source <(lyngbak completion zsh)          # or bash; fish: lyngbak completion fish | source
+```
+
+`lyngbak completion --help` shows how to install it permanently. Completion also suggests app, workspace and project names; it stays silent when offline or signed out.
+
+## Environment variables
+
+| Variable | Purpose |
+| --- | --- |
+| `LYNGBAK_API_TOKEN` | API token, instead of the stored credential |
+| `LYNGBAK_WORKSPACE` | workspace UUID |
+| `LYNGBAK_PROJECT` | project name or UUID |
+| `LYNGBAK_APP` | app name or UUID |
+| `LYNGBAK_REGION` | default region for create commands |
+| `LYNGBAK_COMPUTE` | default compute for create commands |
+| `LYNGBAK_OUTPUT` | `table` or `json` for list and get commands |
+
+## Development
+
+```sh
+go build ./...
+go vet ./...
+gofmt -l cmd internal
+go test -race ./...
+git config core.hooksPath .githooks      # pre-commit runs gofmt, vet and tests
+```
+
+Releases are built by GoReleaser when a `v*` tag is pushed (`.github/workflows/release.yml`).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

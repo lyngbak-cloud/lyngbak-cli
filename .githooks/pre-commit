@@ -1,0 +1,38 @@
+#!/bin/sh
+# Copyright (c) 2026 Lyngbak
+# SPDX-License-Identifier: MIT
+# Author: Chris Taraszka <chris@lyngbak.com>
+
+# Refuses a commit whose staged Go files are unformatted, fail go vet, or
+# break the tests of their packages.
+# Enable once per clone: git config core.hooksPath .githooks
+#
+# The checks read the files on disk, so a partly staged file is judged by
+# its working-tree version, and only the touched packages are tested. CI
+# runs the full suite on what was committed and is the authoritative gate.
+
+set -f # no globbing of file names
+IFS='
+'
+
+files=$(git -c core.quotepath=off diff --cached --name-only --diff-filter=ACMR -- '*.go')
+[ -n "$files" ] || exit 0
+
+unformatted=$(gofmt -l $files)
+if [ -n "$unformatted" ]; then
+	echo "pre-commit: not gofmt-formatted (run: gofmt -w <file>):" >&2
+	echo "$unformatted" >&2
+	exit 1
+fi
+
+pkgs=$(for f in $files; do echo "./$(dirname "$f")"; done | sort -u)
+
+if ! go vet $pkgs; then
+	echo "pre-commit: go vet failed" >&2
+	exit 1
+fi
+if ! (unset $(git rev-parse --local-env-vars); go test $pkgs); then
+	echo "pre-commit: tests failed" >&2
+	exit 1
+fi
+exit 0

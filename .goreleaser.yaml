@@ -1,0 +1,103 @@
+version: 2
+
+project_name: lyngbak
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: lyngbak
+    main: ./cmd/lyngbak
+    binary: lyngbak
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}
+
+archives:
+  - id: lyngbak
+    ids:
+      - lyngbak
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README*
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  use: git
+  sort: asc
+  filters:
+    exclude:
+      - "^chore"
+      - "^docs"
+      - "^test"
+      - "(?i)^merge"
+      - '^\w+\(archive\)'
+  groups:
+    - title: Features
+      regexp: '^feat(\([^)]*\))?!?:'
+      order: 0
+    - title: Fixes
+      regexp: '^fix(\([^)]*\))?!?:'
+      order: 1
+    - title: Other
+      order: 999
+
+release:
+  github:
+    owner: lyngbak-cloud
+    name: lyngbak-cli
+
+brews:
+  - name: lyngbak
+    ids:
+      - lyngbak
+    directory: Formula
+    install: |
+      bin.install "lyngbak"
+      generate_completions_from_executable(bin/"lyngbak", "completion")
+    test: |
+      assert_match version.to_s, shell_output("#{bin}/lyngbak version")
+    homepage: https://lyngbak.com
+    description: Command-line client for the Lyngbak platform
+    license: MIT
+    repository:
+      owner: lyngbak-cloud
+      name: homebrew-tap
+      token: "{{ .Env.PACKAGES_GITHUB_TOKEN }}"
+    commit_msg_template: "lyngbak {{ .Tag }}"
+    skip_upload: auto
+
+scoops:
+  - name: lyngbak
+    ids:
+      - lyngbak
+    homepage: https://lyngbak.com
+    description: Command-line client for the Lyngbak platform
+    license: MIT
+    repository:
+      owner: lyngbak-cloud
+      name: scoop-bucket
+      token: "{{ .Env.PACKAGES_GITHUB_TOKEN }}"
+    commit_msg_template: "lyngbak {{ .Tag }}"
+    skip_upload: auto
