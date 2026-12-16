@@ -52,12 +52,22 @@ const billingLimitsJSON = `[` +
 	`{"key":"hobby_process_ram","name":"m","description":"d","value":4294967296,"unit":"bytes","usage":null,"adjustable":false,"increase_requested":false},` +
 	`{"key":"cron_minutes_per_resource","name":"c","description":"d","value":null,"unit":"minutes","usage":null,"adjustable":false,"increase_requested":false}]`
 
+const billingOrdersJSON = `{"orders":[` +
+	`{"uuid":"o-2","name":"Resource pro-1c-2g","status":"pending","price_in_cents":1800,"created_at":"2026-12-14T10:00:00Z","checkout_url":"https://pay.example/c/2"},` +
+	`{"uuid":"o-1","name":"Usage Billing","status":"paid","price_in_cents":500,"created_at":"2026-12-01T10:00:00Z"}],` +
+	`"pagination":{"page":1,"limit":2,"total":3}}`
+
+const billingBudgetJSON = `{"limit_cents":5000,"committed_cents":1800,"remaining_cents":3200,"level":"member","commitments":[],` +
+	`"usage":{"spend_limit_cents":10000,"spent_cents":2500,"remaining_cents":7500,"cycle_end":"2027-01-01T00:00:00.000Z"}}`
+
 type billingServer struct {
 	*httptest.Server
 	mu          sync.Mutex
 	reqs        []string
 	bodies      []string
 	usage       string
+	budget      string
+	lastQuery   string
 	usageStatus int
 	setStatus   int
 	increase    string
@@ -65,7 +75,7 @@ type billingServer struct {
 
 func newBillingServer(t *testing.T) *billingServer {
 	t.Helper()
-	s := &billingServer{usage: billingUsageJSON,
+	s := &billingServer{usage: billingUsageJSON, budget: billingBudgetJSON,
 		increase: `{"id":12,"limit":"databases_per_workspace","current_value":40,"requested_value":60,"reason":"r","status":"pending",` +
 			`"approved_value":null,"rejection_note":null,"created_at":"2026-11-30T00:00:00Z","reviewed_at":null}`}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,7 +83,8 @@ func newBillingServer(t *testing.T) *billingServer {
 		s.mu.Lock()
 		s.reqs = append(s.reqs, r.Method+" "+r.URL.Path+" ws="+r.Header.Get("X-Workspace-Id"))
 		s.bodies = append(s.bodies, string(b))
-		usage, usageStatus, setStatus, increase := s.usage, s.usageStatus, s.setStatus, s.increase
+		s.lastQuery = r.URL.RawQuery
+		usage, budget, usageStatus, setStatus, increase := s.usage, s.budget, s.usageStatus, s.setStatus, s.increase
 		s.mu.Unlock()
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/workspace/usage":
@@ -87,6 +98,10 @@ func newBillingServer(t *testing.T) *billingServer {
 			_, _ = w.Write([]byte(billingCreditsJSON))
 		case r.Method == http.MethodGet && r.URL.Path == "/users/me/credits":
 			_, _ = w.Write([]byte(billingUserCreditsJSON))
+		case r.Method == http.MethodGet && r.URL.Path == "/orders":
+			_, _ = w.Write([]byte(billingOrdersJSON))
+		case r.Method == http.MethodGet && r.URL.Path == "/token/budget":
+			_, _ = w.Write([]byte(budget))
 		case r.Method == http.MethodGet && r.URL.Path == "/workspace/limits":
 			_, _ = w.Write([]byte(billingLimitsJSON))
 		case r.Method == http.MethodPut && r.URL.Path == "/workspace/spend_limit":
@@ -555,5 +570,71 @@ func TestBillingJSON(t *testing.T) {
 		t.Errorf("limits = %v", items)
 	} else {
 		wantKeys(t, items[0], "key", "value", "unit", "usage", "adjustable")
+	}
+}
+
+func TestBillingOrdersListsYourOrdersAndPointsAtTheNextPage(t *testing.T) {
+	withTempHome(t)
+	stashCreds(t, "lyngbak_live_OK")
+	srv := newBillingServer(t)
+	defer srv.Close()
+
+	r := runBillingCmd(t, []string{"orders", "--limit", "2"}, srv.URL, false, "")
+
+	if r.err != nil {
+		t.Fatalf("err = %v", r.err)
+	}
+	for _, want := range []string{"o-2", "Resource pro-1c-2g", "$18.00", "pending", "o-1", "paid", "Pay o-2 at https://pay.example/c/2"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, r.stdout)
+		}
+	}
+	if srv.lastQuery != "limit=2&page=1" {
+		t.Errorf("query = %q", srv.lastQuery)
+	}
+	if !strings.Contains(r.stderr, "next page: lyngbak billing orders --page 2 --limit 2") {
+		t.Errorf("stderr:\n%s", r.stderr)
+	}
+}
+
+func TestBillingOrdersRefusesALimitOver100(t *testing.T) {
+	r := runBillingCmd(t, []string{"orders", "--limit", "101"}, "http://unused", false, "")
+
+	if r.exitCode != exit.CodeUsage {
+		t.Errorf("exit = %d, err = %v", r.exitCode, r.err)
+	}
+}
+
+func TestBillingBudgetShowsWhatIsLeftAndUsageBillingLeft(t *testing.T) {
+	withTempHome(t)
+	stashCreds(t, "lyngbak_live_OK")
+	srv := newBillingServer(t)
+	defer srv.Close()
+
+	r := runBillingCmd(t, []string{"budget"}, srv.URL, false, "")
+
+	if r.err != nil {
+		t.Fatalf("err = %v", r.err)
+	}
+	for _, want := range []string{"member", "$50.00", "$18.00 a month", "$32.00", "$25.00 this cycle", "$100.00", "Usage left:   $75.00"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, r.stdout)
+		}
+	}
+}
+
+func TestBillingBudgetWithoutLimitsOrUsageBilling(t *testing.T) {
+	withTempHome(t)
+	stashCreds(t, "lyngbak_live_OK")
+	srv := newBillingServer(t)
+	defer srv.Close()
+	srv.budget = `{"limit_cents":null,"committed_cents":0,"remaining_cents":null,"level":"token","commitments":[],"usage":null}`
+
+	r := runBillingCmd(t, []string{"budget"}, srv.URL, false, "")
+
+	for _, want := range []string{"Limit:        none", "Left:         no limit", "nothing on Usage Billing in this workspace"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, r.stdout)
+		}
 	}
 }

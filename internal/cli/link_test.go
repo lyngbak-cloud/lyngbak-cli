@@ -17,6 +17,7 @@ import (
 
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/api"
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/exit"
+	"github.com/lyngbak-cloud/lyngbak-cli/internal/localgit"
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/locallink"
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/sshkeys"
 )
@@ -32,6 +33,7 @@ type fakeGit struct {
 	pushErr  error
 	pushOut  string
 	inited   bool
+	files    []localgit.File // ListFiles answer; nil = not a repository
 }
 
 func newFakeGit() *fakeGit {
@@ -53,6 +55,10 @@ func (g *fakeGit) SetRemoteURL(_ context.Context, name, url string) error {
 	g.remotes[name] = url
 	g.setCalls = append(g.setCalls, struct{ Name, URL string }{name, url})
 	return nil
+}
+
+func (g *fakeGit) ListFiles(context.Context, string) ([]localgit.File, bool, error) {
+	return g.files, g.files != nil, nil
 }
 
 // TopLevel is the test's temp repository (the directory workDir returns).

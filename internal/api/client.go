@@ -12,10 +12,13 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -156,36 +159,27 @@ type request struct {
 func (c *Client) do(ctx context.Context, r request) error {
 	endpoint := strings.TrimRight(c.baseURL, "/") + r.path
 
-	var body io.Reader
+	var payload []byte
 	if r.in != nil {
 		b, err := json.Marshal(r.in)
 		if err != nil {
 			return exit.Wrap(exit.CodeGeneral, fmt.Errorf("encode request body: %w", err))
 		}
-		body = bytes.NewReader(b)
+		payload = b
+	}
+	// The API replays the first answer to a POST sent again with the same
+	// key, so a POST whose answer was lost can be sent again safely.
+	key := ""
+	if r.method == http.MethodPost && r.headers[IdempotencyHeader] == "" {
+		key = newIdempotencyKey()
 	}
 
-	req, err := http.NewRequestWithContext(ctx, r.method, endpoint, body)
+	resp, req, err := c.exchange(ctx, r, endpoint, payload, key)
+	if err != nil && key != "" && ctx.Err() == nil {
+		resp, req, err = c.resend(ctx, r, endpoint, payload, key, err)
+	}
 	if err != nil {
-		return exit.Wrap(exit.CodeGeneral, fmt.Errorf("build request: %w", err))
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	req.Header.Set("Accept", "application/json")
-	if r.in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for k, v := range r.headers {
-		req.Header.Set(k, v)
-	}
-	if c.workspace != "" && req.Header.Get("X-Workspace-Id") == "" && !UserLevelPath(r.path) {
-		req.Header.Set("X-Workspace-Id", c.workspace)
-	}
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return classifyTransportError(ctx, err, c.http.Timeout)
+		return err
 	}
 	defer resp.Body.Close()
 
@@ -208,6 +202,128 @@ func (c *Client) do(ctx context.Context, r request) error {
 	return nil
 }
 
+var (
+	resendInterval = 2 * time.Second
+	resendWindow   = 2 * time.Minute
+)
+
+const stillRunningMsg = "A request with this Idempotency-Key is still running"
+
+const maybeDone = "it may still have gone through, so check before running this again"
+
+func (c *Client) exchange(ctx context.Context, r request, endpoint string, payload []byte, key string) (*http.Response, *http.Request, error) {
+	req, err := c.newRequest(ctx, r, endpoint, payload, key)
+	if err != nil {
+		return nil, nil, exit.Wrap(exit.CodeGeneral, fmt.Errorf("build request: %w", err))
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		failed := classifyTransportError(ctx, err, c.http.Timeout)
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" {
+			return nil, req, failed
+		}
+		return nil, req, &unansweredError{failed}
+	}
+	if key == "" {
+		return resp, req, nil
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, req, &unansweredError{readBodyError(ctx, err, c.http.Timeout)}
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, req, nil
+}
+
+type unansweredError struct{ error }
+
+func (e *unansweredError) Unwrap() error { return e.error }
+
+func unanswered(err error) bool {
+	var ue *unansweredError
+	return errors.As(err, &ue)
+}
+
+func (c *Client) resend(ctx context.Context, r request, endpoint string, payload []byte, key string, first error) (*http.Response, *http.Request, error) {
+	deadline := time.Now().Add(resendWindow)
+	for {
+		resp, req, err := c.exchange(ctx, r, endpoint, payload, key)
+		if err != nil {
+			if ctx.Err() == nil && (unanswered(first) || unanswered(err)) {
+				err = exit.Wrap(exitCode(err), fmt.Errorf("%w; %s", err, maybeDone))
+			}
+			return nil, req, err
+		}
+		if !stillRunning(resp) {
+			return resp, req, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, req, exit.New(exit.CodeNetwork, "Lyngbak is still working on this request; "+maybeDone)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, req, classifyTransportError(ctx, ctx.Err(), 0)
+		case <-time.After(resendInterval):
+		}
+	}
+}
+
+func stillRunning(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusConflict {
+		return false
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return strings.HasPrefix(parseAPIError(bytes.NewReader(body)), stillRunningMsg)
+}
+
+func exitCode(err error) int {
+	var ee *exit.Error
+	if errors.As(err, &ee) {
+		return ee.Code
+	}
+	return exit.CodeGeneral
+}
+
+// IdempotencyHeader names the key the API dedupes a POST by.
+const IdempotencyHeader = "Idempotency-Key"
+
+func newIdempotencyKey() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (c *Client) newRequest(ctx context.Context, r request, endpoint string, payload []byte, key string) (*http.Request, error) {
+	var body io.Reader
+	if payload != nil {
+		body = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, r.method, endpoint, body)
+	if err != nil {
+		return nil, err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	req.Header.Set("Accept", "application/json")
+	if r.in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range r.headers {
+		req.Header.Set(k, v)
+	}
+	if c.workspace != "" && req.Header.Get("X-Workspace-Id") == "" && !UserLevelPath(r.path) {
+		req.Header.Set("X-Workspace-Id", c.workspace)
+	}
+	if key != "" {
+		req.Header.Set(IdempotencyHeader, key)
+	}
+	return req, nil
+}
+
 // APIError is a non-2xx answer from the API: its HTTP status and the
 // server's message. The exit code wraps it, so callers branch on the status
 // with StatusCode instead of matching the text.
@@ -215,6 +331,7 @@ type APIError struct {
 	StatusCode  int
 	Message     string
 	CheckoutURL string
+	ApprovalID  string
 	Status      string
 	RetryAfter  time.Duration
 	text        string
@@ -246,11 +363,16 @@ func statusError(resp *http.Response, req *http.Request) error {
 	body, _ := io.ReadAll(resp.Body)
 	apiMsg := parseAPIError(bytes.NewReader(body))
 	checkout := checkoutURLIn(body)
+	approval := approvalIDIn(body)
+	if approval != "" {
+		apiMsg += "; follow it with: lyngbak approvals get " + approval
+	}
 	rejected := func(code int, text string) error {
 		return exit.Wrap(code, &APIError{
 			StatusCode:  resp.StatusCode,
 			Message:     apiMsg,
 			CheckoutURL: checkout,
+			ApprovalID:  approval,
 			Status:      statusIn(body),
 			RetryAfter:  retryAfter(resp.Header.Get("Retry-After")),
 			text:        text,
@@ -260,6 +382,9 @@ func statusError(resp *http.Response, req *http.Request) error {
 	case http.StatusUnauthorized:
 		return rejected(exit.CodeAuthRequired, "lyngbak API rejected the request: "+apiMsg)
 	case http.StatusForbidden:
+		if strings.HasPrefix(apiMsg, ungrantedWorkspacePrefix) {
+			apiMsg += " Or run `lyngbak login` again and choose this workspace."
+		}
 		return rejected(exit.CodePermissionDenied, "lyngbak API rejected the request: "+apiMsg)
 	case http.StatusNotFound:
 		if ws := req.Header.Get("X-Workspace-Id"); ws != "" && apiMsg == workspaceNotFoundMsg {
@@ -363,6 +488,22 @@ func apiErrorText(body io.Reader) string {
 		msg += "; complete checkout at " + u + ", then re-run the command"
 	}
 	return msg
+}
+
+// ungrantedWorkspacePrefix opens the API's answer to a personal token used
+// in a workspace it was not given at login.
+const ungrantedWorkspacePrefix = "This token may not act in this workspace."
+
+// approvalIDIn reads the approval a 402 asked for, or the one a 409 says
+// already bought the purchase.
+func approvalIDIn(body []byte) string {
+	var parsed struct {
+		ApprovalID string `json:"approval_id"`
+	}
+	if json.Unmarshal(body, &parsed) != nil {
+		return ""
+	}
+	return strings.TrimSpace(parsed.ApprovalID)
 }
 
 func statusIn(body []byte) string {

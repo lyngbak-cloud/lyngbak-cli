@@ -29,7 +29,8 @@ func newDeployCmd() *cobra.Command {
 func newDeployCmdWith(newClient clientFactory, git localgit.Git, keys sshkeys.Source) *cobra.Command {
 	sel := appSelector{verifyRemoteCompute: true}
 	var keyOpt keyOptions
-	var branch string
+	var branch, dir string
+	var upload bool
 
 	cmd := &cobra.Command{
 		Use:   "deploy [APP]",
@@ -38,6 +39,13 @@ func newDeployCmdWith(newClient clientFactory, git localgit.Git, keys sshkeys.So
 			"`git push` over SSH. Ensures your SSH key is registered and the git\n" +
 			"remote is wired (like `lyngbak link`), then pushes the current branch;\n" +
 			"the builder streams the live build log back to your terminal.\n\n" +
+			"With --upload, no git push and no SSH key: the folder (--dir, default the\n" +
+			"current one) is packed as a .tar.gz of at most 100 MB and built on the\n" +
+			"server the way a push would be. Inside a git repository that is the files\n" +
+			"git would commit, uncommitted changes included and .gitignore respected;\n" +
+			"elsewhere every file but .git and .env files. A repository git cannot read is\n" +
+			"refused, since its .gitignore could not be respected. The app keeps its git\n" +
+			"source.\n\n" +
 			"With no APP, the target is inferred from the existing remote (set by a\n" +
 			"prior `lyngbak link`/`deploy`), then $LYNGBAK_APP, then an interactive picker.",
 		SilenceUsage:  true,
@@ -46,6 +54,12 @@ func newDeployCmdWith(newClient clientFactory, git localgit.Git, keys sshkeys.So
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
 				sel.app = args[0]
+			}
+			if upload {
+				return runDeployUpload(cmd.Context(), newClient, optionalGit{git}, sel, dir, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			}
+			if cmd.Flags().Changed("dir") {
+				return exit.New(exit.CodeUsage, "--dir only applies with --upload")
 			}
 			return runDeploy(cmd.Context(), newClient, git, keys, sel, keyOpt, branch, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
@@ -57,7 +71,55 @@ func newDeployCmdWith(newClient clientFactory, git localgit.Git, keys sshkeys.So
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch/ref to push (default: current branch)")
 	cmd.Flags().StringVar(&keyOpt.sshKeyPath, "ssh-key", "", "Path to the SSH public key to use (skips discovery/prompt)")
 	cmd.Flags().BoolVarP(&keyOpt.assumeYes, "yes", "y", false, "Assume yes (auto-generate an SSH key if none is found)")
+	cmd.Flags().BoolVar(&upload, "upload", false, "Upload the source as an archive instead of git push (no git or SSH key needed)")
+	cmd.Flags().StringVar(&dir, "dir", ".", "Folder to upload with --upload")
 	return cmd
+}
+
+// optionalGit lets --upload run where git is missing or fails: then there is
+// no remote to infer the app from and no file list, so the folder is walked.
+type optionalGit struct{ localgit.Git }
+
+func (g optionalGit) RemoteURL(ctx context.Context, name string) (string, error) {
+	url, _ := g.Git.RemoteURL(ctx, name)
+	return url, nil
+}
+
+func (g optionalGit) ListFiles(ctx context.Context, dir string) ([]localgit.File, bool, error) {
+	files, ok, err := g.Git.ListFiles(ctx, dir)
+	return files, ok && err == nil, nil
+}
+
+func runDeployUpload(ctx context.Context, newClient clientFactory, git localgit.Git, sel appSelector, dir string, out, errOut io.Writer) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	creds, err := credentials.Load()
+	if err != nil {
+		return err
+	}
+	client := newClient(creds.AccessToken)
+	if err := bindWorkspace(ctx, client, sel.workspace, errOut); err != nil {
+		return err
+	}
+	sel.workspaceFlag, sel.workspace = sel.workspace, client.Workspace()
+	app, err := resolveTargetApp(ctx, client, git, sel, errOut)
+	if err != nil {
+		return err
+	}
+	archive, err := packSource(ctx, git, dir, errOut)
+	if err != nil {
+		return err
+	}
+	defer archive.remove()
+	fmt.Fprintf(errOut, "Uploading to %s...\n", ui.AccentBold(errOut, strconv.Quote(app.Name)))
+	dep, err := client.DeployAppSource(ctx, app.UUID, archive.file, archive.size)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Deployment %s started (%s).\n", dep.UUID, dep.State)
+	fmt.Fprintf(errOut, "Follow the build with: lyngbak deployments logs %s %s --follow\n", dep.UUID, app.Name)
+	return nil
 }
 
 func runDeploy(ctx context.Context, newClient clientFactory, git localgit.Git, keys sshkeys.Source, sel appSelector, keyOpt keyOptions, branch string, in io.Reader, out, errOut io.Writer) error {

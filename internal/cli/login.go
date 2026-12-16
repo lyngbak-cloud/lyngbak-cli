@@ -209,7 +209,7 @@ func revokeUnsavedToken(ctx context.Context, client *api.Client, errOut io.Write
 
 // loginWorkspace decides the workspace login pins: --workspace, else a
 // workspace token's own workspace, else an existing pin the token can
-// still act in, else a picker (terminal). Without a terminal and with
+// still act in, else its only workspace, else a picker (terminal). Without a terminal and with
 // $LYNGBAK_WORKSPACE unset, it returns errNoWorkspace. tokenWorkspace is set
 // for a workspace token; stale is an existing pin the token can't use.
 func loginWorkspace(ctx context.Context, client *api.Client, id tokenIdentity, flag string) (pin api.Workspace, tokenWorkspace, stale string, err error) {
@@ -240,6 +240,8 @@ func loginWorkspace(ctx context.Context, client *api.Client, id tokenIdentity, f
 		stale = cfg.Workspace
 	}
 	switch {
+	case len(ws) == 1:
+		return ws[0], "", stale, nil
 	case stdinInteractive():
 		pin, err = pickWorkspace(ws)
 		return pin, "", stale, err

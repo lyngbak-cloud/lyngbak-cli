@@ -224,3 +224,19 @@ func (c *Client) open(ctx context.Context, hc *http.Client, path, accept string)
 	defer resp.Body.Close()
 	return nil, statusError(resp, req)
 }
+
+// MaxSourceArchiveSize is the largest archive POST /apps/{uuid}/deploy/source
+// accepts (100 MB).
+const MaxSourceArchiveSize int64 = 100 << 20
+
+// DeployAppSource calls POST /apps/{uuid}/deploy/source with a .tar.gz of the
+// app's source as the multipart field "archive", which the server builds the
+// way a git push would, and returns the deployment it started. size is the
+// archive's length in bytes. Only git_push, github and public_git apps take it.
+func (c *Client) DeployAppSource(ctx context.Context, appUUID string, archive io.Reader, size int64) (*Deployment, error) {
+	var d Deployment
+	if err := c.uploadArchive(ctx, "/apps/"+url.PathEscape(appUUID)+"/deploy/source", "source.tar.gz", "application/gzip", archive, size, &d); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}

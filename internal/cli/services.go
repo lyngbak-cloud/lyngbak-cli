@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -134,6 +135,10 @@ func (o serviceOps) RotatePassword(ctx context.Context, id string) (string, stri
 
 func (o serviceOps) Backups(ctx context.Context, id string) (*api.AddonBackups, error) {
 	return o.client.ServiceBackups(ctx, id)
+}
+
+func (o serviceOps) Logs(ctx context.Context, id string, limit int, before time.Time) ([]api.LogLine, error) {
+	return o.client.ServiceLogs(ctx, id, limit, before)
 }
 
 func (o serviceOps) Restore(ctx context.Context, id string, req api.RestoreAddonRequest) (string, error) {

@@ -107,6 +107,7 @@ type servicesServer struct {
 	bodies []string
 	list   string
 	show   map[string]string
+	query  string // the last logs request's query
 }
 
 func newServicesServer(t *testing.T) *servicesServer {
@@ -136,6 +137,11 @@ func newServicesServer(t *testing.T) *servicesServer {
 			_, _ = w.Write([]byte(list))
 		case parts[0] == "services" && r.Method == http.MethodGet && len(parts) == 2:
 			_, _ = w.Write([]byte(s.show[parts[1]]))
+		case parts[0] == "services" && r.Method == http.MethodGet && len(parts) == 3 && parts[2] == "logs":
+			s.mu.Lock()
+			s.query = r.URL.RawQuery
+			s.mu.Unlock()
+			_, _ = w.Write([]byte(dbLogsJSON))
 		case parts[0] == "services" && r.Method == http.MethodGet && len(parts) == 3 && parts[2] == "backups":
 			_, _ = w.Write([]byte(addonBackupsJSON))
 		case parts[0] == "services" && r.Method == http.MethodPost && len(parts) == 1:
@@ -750,5 +756,27 @@ func TestServicesJSON(t *testing.T) {
 	r = runServicesCmd(t, []string{"get", "postgres-service-abc", "--reveal"}, srv.URL, false, "")
 	if !strings.Contains(r.stdout, svcPassword) {
 		t.Errorf("--reveal did not show the password:\n%s", r.stdout)
+	}
+}
+
+func TestServicesLogs(t *testing.T) {
+	srv := setupServices(t)
+	jsonMode(t)
+	r := runServicesCmd(t, []string{"logs", "postgres-service-abc"}, srv.URL, false, "")
+	if r.err != nil {
+		t.Fatalf("logs: %v", r.err)
+	}
+	if !strings.Contains(r.stdout, `"message": "FATAL: too many connections"`) {
+		t.Errorf("stdout = %s", r.stdout)
+	}
+	if srv.query != "limit=100" {
+		t.Errorf("query = %q", srv.query)
+	}
+	found := false
+	for _, req := range srv.requests() {
+		found = found || strings.HasPrefix(req, "GET /services/sv-1/logs ")
+	}
+	if !found {
+		t.Errorf("logs not requested: %v", srv.requests())
 	}
 }

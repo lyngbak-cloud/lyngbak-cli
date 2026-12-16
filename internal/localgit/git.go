@@ -34,6 +34,16 @@ type Git interface {
 	SetRemoteURL(ctx context.Context, name, url string) error
 	Push(ctx context.Context, remote, refspec string, stdout, stderr io.Writer) error
 	TopLevel(ctx context.Context) (string, error)
+	// ListFiles answers the files under dir that git would commit: tracked and
+	// untracked, minus what .gitignore excludes, as paths relative to dir.
+	// Symlinks are left out.
+	// ok is false when dir is not inside a git work tree.
+	ListFiles(ctx context.Context, dir string) (files []File, ok bool, err error)
+}
+
+type File struct {
+	Path       string
+	Executable bool
 }
 
 // New returns a Git backed by the real `git` binary, running in the
@@ -149,6 +159,37 @@ func (g *realGit) TopLevel(ctx context.Context) (string, error) {
 		return "", exit.New(exit.CodeUsage, "not inside a git repository")
 	}
 	return strings.TrimSpace(out), nil
+}
+
+func (g *realGit) ListFiles(ctx context.Context, dir string) ([]File, bool, error) {
+	tracked, nonZero, err := g.run(ctx, "-C", dir, "ls-files", "-z", "--cached", "--stage")
+	if err != nil || nonZero {
+		return nil, false, err
+	}
+	untracked, nonZero, err := g.run(ctx, "-C", dir, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil || nonZero {
+		return nil, false, err
+	}
+	files := []File{}
+	seen := map[string]bool{}
+	for _, entry := range splitNUL(tracked) {
+		info, path, ok := strings.Cut(entry, "\t")
+		if !ok || seen[path] {
+			continue
+		}
+		seen[path] = true
+		if mode, _, _ := strings.Cut(info, " "); mode != "120000" {
+			files = append(files, File{Path: path, Executable: mode == "100755"})
+		}
+	}
+	for _, path := range splitNUL(untracked) {
+		files = append(files, File{Path: path})
+	}
+	return files, true, nil
+}
+
+func splitNUL(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == 0 })
 }
 
 func (g *realGit) SetRemoteURL(ctx context.Context, name, url string) error {

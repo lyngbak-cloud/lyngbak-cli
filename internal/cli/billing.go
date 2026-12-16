@@ -59,7 +59,7 @@ func newBillingCmdWith(newClient clientFactory, interactive func(io.Reader) bool
 		},
 	})
 	cmd.PersistentFlags().StringVarP(&workspace, "workspace", "w", "", "Workspace UUID for this command (overrides $LYNGBAK_WORKSPACE and the pinned one)")
-	cmd.AddCommand(d.newUsageCmd(), d.newCreditsCmd(), d.newLimitsCmd(), d.newSpendLimitCmd())
+	cmd.AddCommand(d.newUsageCmd(), d.newCreditsCmd(), d.newLimitsCmd(), d.newSpendLimitCmd(), d.newOrdersCmd(), d.newBudgetCmd())
 	return cmd
 }
 

@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -163,5 +165,46 @@ func TestRealGitInit(t *testing.T) {
 	}
 	if ok, err := g.HasCommits(ctx); err != nil || ok {
 		t.Fatalf("HasCommits after Init = %v, %v; want false", ok, err)
+	}
+}
+
+func TestRealGitListFilesRespectsGitignoreAndTakesUntracked(t *testing.T) {
+	g := newRepo(t)
+	for name, content := range map[string]string{".gitignore": "node_modules/\n", "node_modules/x.js": "dep", "sub/new.js": "1"} {
+		p := filepath.Join(g.dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	files, ok, err := g.ListFiles(context.Background(), g.dir)
+	if err != nil || !ok {
+		t.Fatalf("ListFiles = %v, %v", ok, err)
+	}
+	slices.SortFunc(files, func(a, b File) int { return strings.Compare(a.Path, b.Path) })
+	if want := []File{{Path: ".gitignore"}, {Path: "f.txt"}, {Path: "sub/new.js"}}; !slices.Equal(files, want) {
+		t.Errorf("files = %v, want %v", files, want)
+	}
+	if sub, _, _ := g.ListFiles(context.Background(), filepath.Join(g.dir, "sub")); !slices.Equal(sub, []File{{Path: "new.js"}}) {
+		t.Errorf("files under sub = %v, want [new.js]", sub)
+	}
+	if _, ok, err := g.ListFiles(context.Background(), t.TempDir()); ok || err != nil {
+		t.Errorf("outside a repository: ok %v, err %v", ok, err)
+	}
+}
+
+func TestRealGitListFilesReportsTheRecordedExecutableBit(t *testing.T) {
+	g := newRepo(t)
+	if _, nonZero, err := g.run(context.Background(), "update-index", "--chmod=+x", "f.txt"); err != nil || nonZero {
+		t.Fatalf("update-index: %v, %v", nonZero, err)
+	}
+
+	files, ok, err := g.ListFiles(context.Background(), g.dir)
+
+	if want := []File{{Path: "f.txt", Executable: true}}; err != nil || !ok || !slices.Equal(files, want) {
+		t.Errorf("ListFiles = %v, %v, %v; want %v", files, ok, err, want)
 	}
 }

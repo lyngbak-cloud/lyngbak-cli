@@ -280,20 +280,27 @@ func jsonAuditCases() map[string]auditRun {
 		"lyngbak deployments list": deployments("list", "my-app"),
 		"lyngbak deployments get":  deployments("get", depA, "my-app"),
 
-		"lyngbak vars":               vars("my-app"),
-		"lyngbak vars list":          vars("list", "my-app"),
-		"lyngbak vars get":           vars("get", "API_KEY", "my-app"),
-		"lyngbak secret-files":       secretFiles("my-app"),
-		"lyngbak secret-files list":  secretFiles("list", "my-app"),
-		"lyngbak domains":            domains("my-app"),
-		"lyngbak domains list":       domains("list", "my-app"),
-		"lyngbak domains get":        domains("get", "example.com", "my-app"),
-		"lyngbak ports":              ports("my-app"),
-		"lyngbak ports list":         ports("list", "my-app"),
-		"lyngbak addons":             addons("my-app"),
-		"lyngbak addons list":        addons("list", "my-app"),
-		"lyngbak addons get":         addons("get", "postgres-abc", "my-app"),
-		"lyngbak addons backups":     addons("backups", "postgres-abc", "my-app"),
+		"lyngbak vars":              vars("my-app"),
+		"lyngbak vars list":         vars("list", "my-app"),
+		"lyngbak vars get":          vars("get", "API_KEY", "my-app"),
+		"lyngbak secret-files":      secretFiles("my-app"),
+		"lyngbak secret-files list": secretFiles("list", "my-app"),
+		"lyngbak domains":           domains("my-app"),
+		"lyngbak domains list":      domains("list", "my-app"),
+		"lyngbak domains get":       domains("get", "example.com", "my-app"),
+		"lyngbak ports":             ports("my-app"),
+		"lyngbak ports list":        ports("list", "my-app"),
+		"lyngbak addons":            addons("my-app"),
+		"lyngbak addons list":       addons("list", "my-app"),
+		"lyngbak addons get":        addons("get", "postgres-abc", "my-app"),
+		"lyngbak addons backups":    addons("backups", "postgres-abc", "my-app"),
+		"lyngbak addons logs":       addons("logs", "postgres-abc", "my-app"),
+		"lyngbak metrics": func(t *testing.T) appsResult {
+			setupMetrics(t)
+			jsonMode(t)
+			r, _ := runMetricsCmd(t, []string{"my-app"}, appMetricsJSON, 0)
+			return r
+		},
 		"lyngbak cronjobs":           cronjobs("my-app"),
 		"lyngbak cronjobs list":      cronjobs("list", "my-app"),
 		"lyngbak cronjobs runs":      cronjobs("runs", "ping", "my-app"),
@@ -313,6 +320,7 @@ func jsonAuditCases() map[string]auditRun {
 		"lyngbak services list":    services("list"),
 		"lyngbak services get":     services("get", "postgres-service-abc"),
 		"lyngbak services backups": services("backups", "postgres-service-abc"),
+		"lyngbak services logs":    services("logs", "postgres-service-abc"),
 
 		"lyngbak buckets":      buckets(),
 		"lyngbak buckets list": buckets("list", "bucket-abc"),
@@ -352,9 +360,24 @@ func jsonAuditCases() map[string]auditRun {
 		"lyngbak vpcs vpn sites":        vpn("vpn", "sites", "v-1"),
 		"lyngbak vpcs vpn sites list":   vpn("vpn", "sites", "list", "v-1"),
 
-		"lyngbak webhooks":                 webhooks(),
-		"lyngbak webhooks list":            webhooks("list"),
-		"lyngbak webhooks get":             webhooks("get", "deploys"),
+		"lyngbak webhooks":      webhooks(),
+		"lyngbak webhooks list": webhooks("list"),
+		"lyngbak webhooks get":  webhooks("get", "deploys"),
+		"lyngbak approvals get": func(t *testing.T) appsResult {
+			srv := newApprovalServer(t, `{"uuid":"ap-1","status":"pending","amount_cents":650,"description":"App","expires_at":"2026-12-15T10:00:00Z"}`)
+			jsonMode(t)
+			return runApprovalsCmd(t, []string{"get", "ap-1"}, srv.URL)
+		},
+		"lyngbak approvals list": func(t *testing.T) appsResult {
+			withTempHome(t)
+			stashCreds(t, "lyngbak_live_OK")
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"approvals":[],"pagination":{"page":1,"limit":20,"total":0}}`))
+			}))
+			t.Cleanup(srv.Close)
+			jsonMode(t)
+			return runApprovalsCmd(t, []string{"list"}, srv.URL)
+		},
 		"lyngbak webhooks deliveries":      webhooks("deliveries", "deploys"),
 		"lyngbak webhooks deliveries list": webhooks("deliveries", "list", "deploys"),
 
@@ -372,6 +395,8 @@ func jsonAuditCases() map[string]auditRun {
 		"lyngbak billing limits":      billing("limits"),
 		"lyngbak billing limits list": billing("limits", "list"),
 		"lyngbak billing spend-limit": billing("spend-limit"),
+		"lyngbak billing orders":      billing("orders"),
+		"lyngbak billing budget":      billing("budget"),
 	}
 }
 

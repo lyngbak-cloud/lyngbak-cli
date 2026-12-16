@@ -234,3 +234,18 @@ func TestLoginConfigFailureReportsNoSuccess(t *testing.T) {
 		t.Error("credentials should not be saved when the config can't be written")
 	}
 }
+
+func TestLoginGivenOneWorkspacePinsItWithoutAsking(t *testing.T) {
+	withTempHome(t)
+	t.Setenv("LYNGBAK_WORKSPACE", "")
+	srv := loginWorkspacesServer(t, true, `[{"uuid":"`+otherWorkspace+`","name":"Side Projects","role":"developer","default":false}]`)
+	defer srv.Close()
+
+	r := runLoginCmd(t, nil, "lyngbak_live_OK"+"\n", srv.URL)
+	if r.err != nil {
+		t.Fatalf("login: %v", r.err)
+	}
+	if cfg, _ := config.Load(); cfg.Workspace != otherWorkspace {
+		t.Errorf("pinned %q, want %q", cfg.Workspace, otherWorkspace)
+	}
+}

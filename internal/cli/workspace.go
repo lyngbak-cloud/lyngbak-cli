@@ -196,6 +196,9 @@ func pickWorkspace(ws []api.Workspace) (api.Workspace, error) {
 	if len(ws) == 0 {
 		return api.Workspace{}, exit.New(exit.CodeNotFound, "this token can't act in any workspace")
 	}
+	if len(ws) == 1 {
+		return ws[0], nil
+	}
 	ordered := make([]api.Workspace, 0, len(ws))
 	for _, w := range ws {
 		if w.Default {

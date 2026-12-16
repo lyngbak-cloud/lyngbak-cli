@@ -224,24 +224,37 @@ func (c *Client) TriggerStaticBuild(ctx context.Context, siteUUID string) (strin
 // does not apply, since an upload can take long; as with Transfer, an upload
 // or a reply that moves no bytes for the stall timeout fails instead.
 func (c *Client) DeployStaticArchive(ctx context.Context, siteUUID string, archive io.Reader, size int64) (string, error) {
+	var out struct {
+		Message string `json:"message"`
+	}
+	if err := c.uploadArchive(ctx, staticPath(siteUUID)+"/deployments", "site.zip", "application/zip", archive, size, &out); err != nil {
+		return "", err
+	}
+	return out.Message, nil
+}
+
+// uploadArchive POSTs archive as the multipart field "archive" and decodes
+// the JSON answer into out. The client timeout does not apply, since an
+// upload can take long; an upload or a reply that moves no bytes for the
+// stall timeout fails instead.
+func (c *Client) uploadArchive(ctx context.Context, path, filename, contentType string, archive io.Reader, size int64, out any) error {
 	ctx, w := newWatchdog(ctx, c.stallTimeout)
 	defer w.stop()
 	var head bytes.Buffer
 	mw := multipart.NewWriter(&head)
 	part := textproto.MIMEHeader{}
-	part.Set("Content-Disposition", `form-data; name="archive"; filename="site.zip"`)
-	part.Set("Content-Type", "application/zip")
+	part.Set("Content-Disposition", `form-data; name="archive"; filename="`+filename+`"`)
+	part.Set("Content-Type", contentType)
 	if _, err := mw.CreatePart(part); err != nil {
-		return "", exit.Wrap(exit.CodeGeneral, fmt.Errorf("build request: %w", err))
+		return exit.Wrap(exit.CodeGeneral, fmt.Errorf("build request: %w", err))
 	}
 	tail := "\r\n--" + mw.Boundary() + "--\r\n"
 	body := touchReader{r: io.MultiReader(bytes.NewReader(head.Bytes()), io.LimitReader(archive, size), strings.NewReader(tail)), w: w}
 	length := int64(head.Len()) + size + int64(len(tail))
 
-	path := staticPath(siteUUID) + "/deployments"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.baseURL, "/")+path, body)
 	if err != nil {
-		return "", exit.Wrap(exit.CodeGeneral, fmt.Errorf("build request: %w", err))
+		return exit.Wrap(exit.CodeGeneral, fmt.Errorf("build request: %w", err))
 	}
 	req.ContentLength = length
 	req.Header.Set("Authorization", "Bearer "+c.token)
@@ -260,30 +273,27 @@ func (c *Client) DeployStaticArchive(ctx context.Context, siteUUID string, archi
 	resp, err := h.Do(req)
 	if err != nil {
 		if w.hasStalled() {
-			return "", c.stallError()
+			return c.stallError()
 		}
-		return "", classifyTransportError(ctx, err, 0)
+		return classifyTransportError(ctx, err, 0)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", statusError(resp, req)
+		return statusError(resp, req)
 	}
 	data, err := io.ReadAll(touchReader{r: resp.Body, w: w})
 	if err != nil {
 		if w.hasStalled() {
-			return "", c.stallError()
+			return c.stallError()
 		}
-		return "", readBodyError(ctx, err, 0)
-	}
-	var out struct {
-		Message string `json:"message"`
+		return readBodyError(ctx, err, 0)
 	}
 	if len(data) > 0 {
-		if err := json.Unmarshal(data, &out); err != nil {
-			return "", exit.Wrap(exit.CodeGeneral, fmt.Errorf("lyngbak API returned an invalid response: decode body: %w", err))
+		if err := json.Unmarshal(data, out); err != nil {
+			return exit.Wrap(exit.CodeGeneral, fmt.Errorf("lyngbak API returned an invalid response: decode body: %w", err))
 		}
 	}
-	return out.Message, nil
+	return nil
 }
 
 // uploadResponseHeaderTimeout matches Transfer: the server may take a while

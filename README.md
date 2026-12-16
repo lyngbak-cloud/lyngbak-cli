@@ -54,6 +54,7 @@ lyngbak apps create my-app
 cd ~/code/my-app
 lyngbak link my-app           # writes .lyngbak.yaml and a git remote
 lyngbak deploy                # git push over SSH, build log streamed back
+lyngbak deploy --upload       # or, without git: upload the folder, built the same way
 lyngbak logs -f
 ```
 
@@ -67,12 +68,12 @@ To use a token you already have, run `lyngbak login --paste`, or pipe it in (`pa
 | --- | --- |
 | Account and context | `login`, `logout`, `whoami`, `workspace`, `project` |
 | Apps | `apps` (create, list, get, start, stop, restart, delete), `sizes` |
-| Deploying | `link`, `deploy`, `deployments` (list, get, logs, redeploy, rollback, cancel), `logs` |
+| Deploying | `link`, `deploy`, `deployments` (list, get, logs, redeploy, rollback, cancel), `logs`, `metrics` |
 | App configuration | `vars`, `secret-files`, `domains`, `ports`, `scale`, `health-checks`, `previews` |
-| App resources | `addons` (databases, caches, storage, backups, replicas), `cronjobs` |
+| App resources | `addons` (databases, caches, storage, logs, backups, replicas), `cronjobs` |
 | Workspace resources | `computes`, `services`, `buckets`, `static`, `stacks` |
 | Networking | `vpcs` (subnets, attachments, `vpn` gateways, devices, routes and site connections) |
-| Admin | `webhooks`, `credentials` (registry, git), `billing` (usage, credits, limits, spend limit) |
+| Admin | `webhooks`, `credentials` (registry, git), `billing` (usage, credits, limits, spend limit, your orders, your budget), `approvals` (purchases waiting for a billing holder) |
 | Shell | `completion`, `version` |
 
 `lyngbak <command> --help` describes every command and flag.
@@ -93,6 +94,8 @@ A linked repository always acts in its own workspace. A flag or variable naming 
 
 - Anything that deletes data, restarts workloads or affects live traffic asks first and names what is affected; `--yes` skips the prompt. Without a terminal and without `--yes`, the command refuses.
 - Anything that costs money shows the price and asks first.
+- A purchase that would take you past your spend budget in a workspace is not made: a workspace billing holder is asked to approve it, and the error names the approval. `lyngbak approvals get UUID` shows the decision; once approved, the purchase runs on its own, and running the command again does not buy it twice. `lyngbak approvals list` lists the approvals your purchases asked for, and `lyngbak billing budget` shows what you may still buy and what the workspace's Usage Billing has left under its spend limit.
+- Every create or purchase carries an `Idempotency-Key`. If its answer is lost or takes longer than 30 seconds, the CLI asks again with the same key, for up to two minutes, and the API answers with the first result instead of creating a second one. File uploads are sent once.
 - Secrets returned by the API (connection strings, access keys, env var values) are masked unless you pass `--reveal`.
 - Secret input (registry tokens, pre-shared keys, VPN keys) comes from a file or a pipe, never a flag value.
 

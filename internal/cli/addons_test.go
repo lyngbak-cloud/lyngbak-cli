@@ -68,6 +68,7 @@ type addonsServer struct {
 	show   map[string]string // add-on uuid → show JSON
 	status int               // status for writes (0 = success)
 	sizes  string            // GET /workspace/pay_per_use/sizes
+	query  string            // the last logs request's query
 }
 
 func newAddonsServer(t *testing.T) *addonsServer {
@@ -99,6 +100,13 @@ func newAddonsServer(t *testing.T) *addonsServer {
 		case len(parts) >= 3 && parts[0] == "apps" && parts[2] == "addons":
 			if r.Method == http.MethodGet && len(parts) == 3 {
 				_, _ = w.Write([]byte(s.addons[parts[1]]))
+				return
+			}
+			if r.Method == http.MethodGet && len(parts) == 5 && parts[4] == "logs" {
+				s.mu.Lock()
+				s.query = r.URL.RawQuery
+				s.mu.Unlock()
+				_, _ = w.Write([]byte(dbLogsJSON))
 				return
 			}
 			if r.Method == http.MethodGet && len(parts) == 5 && parts[4] == "backups" {
@@ -1084,5 +1092,38 @@ func TestMaskSettings(t *testing.T) {
 	got := maskSettings(map[string]any{"version": "17", "replication_password": "pw", "tls_key": "k", "instances": 3.0})
 	if got["version"] != "17" || got["replication_password"] != secretMask || got["tls_key"] != secretMask || got["instances"] != 3.0 {
 		t.Errorf("maskSettings = %v", got)
+	}
+}
+
+const dbLogsJSON = `[{"at":"2026-12-14T10:00:00.000Z","level":"info","message":"checkpoint starting"},` +
+	`{"at":"2026-12-14T10:00:05.000Z","level":"error","message":"FATAL: too many connections"}]`
+
+func TestAddonsLogs(t *testing.T) {
+	srv := setupReplicas(t)
+	r := runAddonsCmd(t, []string{"logs", "postgres-abc", "my-app", "-n", "20", "--before", "2026-12-14T11:00:00Z", "--timestamps"}, srv.URL, false, "")
+	if r.err != nil {
+		t.Fatalf("logs: %v", r.err)
+	}
+	want := "2026-12-14T10:00:00Z checkpoint starting\n2026-12-14T10:00:05Z FATAL: too many connections\n"
+	if r.stdout != want {
+		t.Errorf("stdout = %q, want %q", r.stdout, want)
+	}
+	if !srv.sawPath("/apps/u-1/addons/ad-1/logs") {
+		t.Errorf("logs not requested: %v", srv.requests())
+	}
+	if srv.query != "before=2026-12-14T11%3A00%3A00Z&limit=20" {
+		t.Errorf("query = %q", srv.query)
+	}
+	for _, args := range [][]string{{"-n", "501"}, {"-n", "0"}, {"--before", "yesterday"}} {
+		t.Run("refuses "+strings.Join(args, " "), func(t *testing.T) {
+			srv := setupReplicas(t)
+			r := runAddonsCmd(t, append([]string{"logs", "postgres-abc", "my-app"}, args...), srv.URL, false, "")
+			if r.exitCode != exit.CodeUsage {
+				t.Errorf("exit %d err %v, want 2", r.exitCode, r.err)
+			}
+			if len(srv.requests()) != 0 {
+				t.Errorf("requests sent: %v", srv.requests())
+			}
+		})
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/api"
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/exit"
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/output"
+	"github.com/lyngbak-cloud/lyngbak-cli/internal/ui"
 )
 
 // The databases, caches and storage of `lyngbak addons` (an app's add-ons)
@@ -44,6 +45,7 @@ type dbOps interface {
 	CreateReplica(ctx context.Context, id string, req api.CreateReplicaRequest) (*api.Addon, error)
 	Promote(ctx context.Context, id string) (string, error)
 	PromoteExternal(ctx context.Context, id string) (string, error)
+	Logs(ctx context.Context, id string, limit int, before time.Time) ([]api.LogLine, error)
 }
 
 // addonOps are dbOps on the add-ons of one app.
@@ -94,6 +96,10 @@ func (o addonOps) Promote(ctx context.Context, id string) (string, error) {
 
 func (o addonOps) PromoteExternal(ctx context.Context, id string) (string, error) {
 	return o.client.PromoteAddonExternal(ctx, o.appUUID, id)
+}
+
+func (o addonOps) Logs(ctx context.Context, id string, limit int, before time.Time) ([]api.LogLine, error) {
+	return o.client.AddonLogs(ctx, o.appUUID, id, limit, before)
 }
 
 // dbSpec is the wording of one command group and how it finds its items.
@@ -1671,7 +1677,67 @@ func (s *dbSpec) sharedCommands() []*cobra.Command {
 		s.newGetCmd(), s.newUpdateCmd(), s.newDeleteCmd(),
 		s.newStateCmd("start"), s.newStateCmd("stop"), s.newStateCmd("restart"),
 		s.newRotatePasswordCmd(),
-		s.newBackupsCmd(), s.newRestoreCmd(), s.newResetCmd(),
+		s.newDBLogsCmd(), s.newBackupsCmd(), s.newRestoreCmd(), s.newResetCmd(),
 		s.newReplicaCmd(), s.newPromoteCmd(), s.newPromoteExternalCmd(),
 	}
+}
+
+func (s *dbSpec) newDBLogsCmd() *cobra.Command {
+	var tail int
+	var before string
+	var timestamps bool
+	cmd := withJSON(&cobra.Command{
+		Use:   s.use("logs"),
+		Short: s.w("Show an add-on's recent logs"),
+		Long: s.w("Print the logs of every instance of an add-on (each PostgreSQL instance of\n"+
+			"a cluster, for example) from the 24 hours ending at --before (default now),\n"+
+			"oldest first, and exit. A read replica is an add-on of its own: name the\n"+
+			"replica to read its logs.\n\n") + s.help,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Args:          s.argsValidator(),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if tail < 1 || tail > api.MaxLogLines {
+				return exit.New(exit.CodeUsage, fmt.Sprintf("invalid --tail %d; use 1 to %d", tail, api.MaxLogLines))
+			}
+			var at time.Time
+			if before != "" {
+				var err error
+				if at, err = time.Parse(time.RFC3339, before); err != nil {
+					return exit.New(exit.CodeUsage, "invalid --before "+before+"; use an RFC3339 time like 2026-12-14T10:00:00Z")
+				}
+			}
+			if !cmd.Flags().Changed("timestamps") {
+				timestamps = isTerminalWriter(cmd.OutOrStdout())
+			}
+			t, err := s.resolve(cmd, args)
+			if err != nil {
+				return err
+			}
+			lines, err := t.ops.Logs(t.ctx, t.item.UUID, tail, at)
+			if err != nil {
+				return err
+			}
+			if jsonOutput(cmd) {
+				return printJSON(cmd, lines)
+			}
+			if len(lines) == 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(), "No logs for %q in that window, or the log store could not be reached.\n", t.item.Name)
+				return nil
+			}
+			out := cmd.OutOrStdout()
+			for _, l := range lines {
+				if timestamps {
+					fmt.Fprintf(out, "%s %s\n", ui.Dim(out, l.At.Format(time.RFC3339)), l.Message)
+				} else {
+					fmt.Fprintln(out, l.Message)
+				}
+			}
+			return nil
+		},
+	})
+	cmd.Flags().IntVarP(&tail, "tail", "n", 100, fmt.Sprintf("Number of lines, at most %d", api.MaxLogLines))
+	cmd.Flags().StringVar(&before, "before", "", "End of the 24-hour window, an RFC3339 time (default now)")
+	cmd.Flags().BoolVarP(&timestamps, "timestamps", "t", false, "Prepend each line with its timestamp (default on in a terminal)")
+	return cmd
 }
