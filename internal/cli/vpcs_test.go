@@ -250,6 +250,16 @@ func TestVPCsAddressing(t *testing.T) {
 	}
 }
 
+func TestFindRegion(t *testing.T) {
+	regions := []api.Region{{ID: 1, Code: "eu-east-1", ShortCode: "eu"}, {ID: 34, Code: "us-east-1"}}
+	for code, want := range map[string]int{"eu-east-1": 1, "eu": 1, "EU": 1, "us-east-1": 34, "us": 0, "": 0} {
+		r, err := findRegion(regions, code)
+		if r.ID != want || (err == nil) != (want != 0) {
+			t.Errorf("%q: region %d, err %v", code, r.ID, err)
+		}
+	}
+}
+
 func TestVPCsCreateValidatesWithoutRequest(t *testing.T) {
 	cases := []struct {
 		name string
