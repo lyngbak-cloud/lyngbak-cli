@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -185,7 +186,7 @@ func runDeploy(ctx context.Context, newClient clientFactory, git localgit.Git, k
 
 	// Output streams live to the terminal (the builder sends the build log
 	// over the push connection); exit code mirrors git push.
-	fmt.Fprintf(errOut, "Deploying %s to %s via git remote %q (branch %s)...\n", ui.AccentBold(errOut, strconv.Quote(app.Name)), app.Region.Code, sel.remote, branch)
+	fmt.Fprintf(errOut, "Deploying %s to %s via git remote %q (branch %s)...\n", ui.AccentBold(errOut, strconv.Quote(app.Name)), cmp.Or(app.Region.ShortCode, app.Region.Code), sel.remote, branch)
 	tail := &tailWriter{max: pushTailBytes}
 	if err := git.Push(ctx, sel.remote, branch, out, io.MultiWriter(errOut, tail)); err != nil {
 		return withPushHint(err, tail.String())

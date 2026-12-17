@@ -389,7 +389,7 @@ func (d *servicesDeps) newCreateCmd() *cobra.Command {
 	fl.StringVar(&f.compute, "compute", "", "Run on this compute (name or UUID)")
 	fl.BoolVar(&f.usage, "usage", false, "Run on Usage Billing, billed while it runs")
 	fl.BoolVar(&f.pool, "pool", false, "Run in the enterprise workspace pool")
-	fl.StringVar(&f.region, "region", "", "Usage Billing or pool: region code, e.g. eu-east-1 (default: one the workspace uses)")
+	fl.StringVar(&f.region, "region", "", "Usage Billing or pool: region code, e.g. eu (default: one the workspace uses)")
 	fl.StringVar(&f.tier, "tier", "", "Usage Billing or pool: hobby (shared CPU) or pro (dedicated); implied by --size")
 	return cmd
 }

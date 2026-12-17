@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -289,7 +290,7 @@ func (d vpcsDeps) create(cmd *cobra.Command, f vpcCreateFlags) error {
 		region = envvar.Get("LYNGBAK_REGION")
 	}
 	if region == "" {
-		return exit.New(exit.CodeUsage, "--region is required (e.g. --region eu-east-1)")
+		return exit.New(exit.CodeUsage, "--region is required (e.g. --region eu)")
 	}
 	req := api.CreateVPCRequest{Name: strings.TrimSpace(f.name), Label: strings.TrimSpace(f.label)}
 	if req.Name != "" {
@@ -354,7 +355,7 @@ func findRegion(regions []api.Region, code string) (api.Region, error) {
 			}
 			return r, nil
 		}
-		codes = append(codes, r.Code)
+		codes = append(codes, cmp.Or(r.ShortCode, r.Code))
 	}
 	return api.Region{}, exit.New(exit.CodeUsage, fmt.Sprintf("unknown region %q; available regions: %s", code, strings.Join(codes, ", ")))
 }

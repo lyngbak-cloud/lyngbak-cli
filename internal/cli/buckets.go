@@ -371,7 +371,7 @@ func (d bucketsDeps) newCreateCmd() *cobra.Command {
 	fl.StringVarP(&f.project, "project", "p", "", "Project name or UUID to assign the bucket to (also $LYNGBAK_PROJECT)")
 	fl.StringVar(&f.compute, "compute", "", "Compute name or UUID whose disk the bucket uses")
 	fl.BoolVar(&f.usage, "usage", false, "Usage Billing: no compute, charged for the data held")
-	fl.StringVar(&f.region, "region", "", "Region for --usage or --pool (e.g. eu-east-1; also $LYNGBAK_REGION)")
+	fl.StringVar(&f.region, "region", "", "Region for --usage or --pool (e.g. eu; also $LYNGBAK_REGION)")
 	fl.BoolVar(&f.pool, "pool", false, "Place it in the enterprise workspace pool")
 	fl.BoolVar(&f.public, "public", false, "Make its objects readable by anyone")
 	fl.StringVar(&f.disk, "disk", "", "Most it may hold, e.g. 1 (GiB), 500Mi, 10Gi")
@@ -401,7 +401,7 @@ func (d bucketsDeps) create(cmd *cobra.Command, f bucketCreateFlags) error {
 		return exit.New(exit.CodeUsage, "--region is for --usage or --pool; a bucket on a compute lives in the compute's region")
 	}
 	if f.usage && region == "" {
-		return exit.New(exit.CodeUsage, "--usage requires --region (e.g. --region eu-east-1)")
+		return exit.New(exit.CodeUsage, "--usage requires --region (e.g. --region eu)")
 	}
 	req := api.CreateBucketRequest{Label: label, Visibility: api.BucketPrivate}
 	if f.public {
