@@ -756,7 +756,7 @@ func (d stacksDeps) newCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&f.compute, "compute", "", "Run on this compute (name or UUID)")
 	cmd.Flags().BoolVar(&f.usage, "usage", false, "Run on Usage Billing")
 	cmd.Flags().BoolVar(&f.pool, "pool", false, "Run in the enterprise workspace pool")
-	cmd.Flags().StringVar(&f.region, "region", "", "Region for --usage or --pool, e.g. eu-east-1")
+	cmd.Flags().StringVar(&f.region, "region", "", "Region for --usage or --pool, e.g. eu")
 	cmd.Flags().StringVar(&f.tier, "tier", "", "hobby or pro, for --usage or --pool (default hobby)")
 	cmd.Flags().StringVar(&f.varFile, "var-file", "", "File of NAME=VALUE lines for required variables (- reads stdin)")
 	cmd.Flags().BoolVar(&f.generateSecrets, "generate-secrets", false, "Fill required variables left without a value with random values")

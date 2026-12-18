@@ -63,7 +63,7 @@ func newAppsCreateCmdWith(newClient clientFactory, interactive func(io.Reader) b
 			"Placement on a compute (flat monthly price, shared by everything on it):\n" +
 			"  --compute NAME_OR_UUID   Existing compute ($LYNGBAK_COMPUTE). Auto-selects when there is one.\n" +
 			"  --plan PLAN_CODE         Buy a NEW compute with this plan, then place the app on it.\n" +
-			"  --region REGION_CODE     Region for --plan (e.g. eu-east-1; also $LYNGBAK_REGION).\n" +
+			"  --region REGION_CODE     Region for --plan (e.g. eu; also $LYNGBAK_REGION).\n" +
 			"  --ram MiB                App memory (default 256, minimum 128).\n" +
 			"  --cpu CORES              App CPU (default 0.25).\n\n" +
 			"Placement on Usage Billing (no compute; billed per second while it runs):\n" +
@@ -95,7 +95,7 @@ func newAppsCreateCmdWith(newClient clientFactory, interactive func(io.Reader) b
 	cmd.Flags().StringVarP(&f.Workspace, "workspace", "w", "", "Workspace UUID (also reads $LYNGBAK_WORKSPACE)")
 	cmd.Flags().StringVar(&f.Compute, "compute", "", "Existing compute resource name or UUID")
 	cmd.Flags().StringVar(&f.Plan, "plan", "", "Provision a new compute with this plan code name (requires --region)")
-	cmd.Flags().StringVar(&f.Region, "region", "", "Region code for --plan (e.g. eu-east-1). Also reads $LYNGBAK_REGION.")
+	cmd.Flags().StringVar(&f.Region, "region", "", "Region code for --plan (e.g. eu). Also reads $LYNGBAK_REGION.")
 	cmd.Flags().StringVar(&f.Builder, "builder", "auto", "Build strategy: auto, dockerfile, or custom")
 	cmd.Flags().StringVar(&f.DeploymentMethod, "deployment-method", "git_push", "Deployment method")
 	cmd.Flags().Float64Var(&f.RAM, "ram", defaultAppRAMMiB, "App memory in MiB")
@@ -175,7 +175,7 @@ func runAppsCreate(ctx context.Context, newClient clientFactory, interactive fun
 			regionCode = envvar.Get("LYNGBAK_REGION")
 		}
 		if regionCode == "" && f.Plan != "" {
-			return exit.New(exit.CodeUsage, "--plan requires --region (e.g. --region eu-east-1)")
+			return exit.New(exit.CodeUsage, "--plan requires --region (e.g. --region eu)")
 		}
 		f.Region = regionCode
 	}

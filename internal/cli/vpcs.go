@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -258,7 +259,7 @@ func (d vpcsDeps) newCreateCmd() *cobra.Command {
 		Use:   "create --region R [--name N] [--label L] [--cidr-v4 RANGE] [--cidr-v6 RANGE]",
 		Short: "Create a VPC",
 		Long: "Create a private network in one region. A VPC cannot span regions.\n\n" +
-			"  --region R        Region code, e.g. eu-east-1 (also $LYNGBAK_REGION).\n" +
+			"  --region R        Region code, e.g. eu or eu-east-1 (also $LYNGBAK_REGION).\n" +
 			"  --name N          Unique per region: lowercase letters, digits and\n" +
 			"                    hyphens, 2–30 characters. Default \"default\".\n" +
 			"  --cidr-v4 RANGE   A private range (10.0.0.0/8, 172.16.0.0/12 or\n" +
@@ -275,7 +276,7 @@ func (d vpcsDeps) newCreateCmd() *cobra.Command {
 		},
 	}
 	fl := cmd.Flags()
-	fl.StringVar(&f.region, "region", "", "Region code, e.g. eu-east-1 (also $LYNGBAK_REGION)")
+	fl.StringVar(&f.region, "region", "", "Region code, e.g. eu or eu-east-1 (also $LYNGBAK_REGION)")
 	fl.StringVar(&f.name, "name", "", "Name, unique per region (default \"default\")")
 	fl.StringVar(&f.label, "label", "", "Display label")
 	fl.StringVar(&f.cidrV4, "cidr-v4", "", "IPv4 range, e.g. 10.230.0.0/16")
@@ -289,7 +290,7 @@ func (d vpcsDeps) create(cmd *cobra.Command, f vpcCreateFlags) error {
 		region = envvar.Get("LYNGBAK_REGION")
 	}
 	if region == "" {
-		return exit.New(exit.CodeUsage, "--region is required (e.g. --region eu-east-1)")
+		return exit.New(exit.CodeUsage, "--region is required (e.g. --region eu)")
 	}
 	req := api.CreateVPCRequest{Name: strings.TrimSpace(f.name), Label: strings.TrimSpace(f.label)}
 	if req.Name != "" {
@@ -344,17 +345,17 @@ func vpcRef(v api.VPC) string {
 	return v.Name
 }
 
-// findRegion matches a region code, ignoring case.
+// findRegion matches a long or short region code, ignoring case.
 func findRegion(regions []api.Region, code string) (api.Region, error) {
 	codes := make([]string, 0, len(regions))
 	for _, r := range regions {
-		if strings.EqualFold(r.Code, code) {
+		if strings.EqualFold(r.Code, code) || (r.ShortCode != "" && strings.EqualFold(r.ShortCode, code)) {
 			if r.ID == 0 {
 				return api.Region{}, exit.New(exit.CodeGeneral, "lyngbak API returned an invalid response: region has no id")
 			}
 			return r, nil
 		}
-		codes = append(codes, r.Code)
+		codes = append(codes, cmp.Or(r.ShortCode, r.Code))
 	}
 	return api.Region{}, exit.New(exit.CodeUsage, fmt.Sprintf("unknown region %q; available regions: %s", code, strings.Join(codes, ", ")))
 }

@@ -124,9 +124,10 @@ type Plan struct {
 // by the platform); `code` is the user-friendly slug (eu-east-1);
 // `name` is the human label (Warsaw / Vint Hill).
 type Region struct {
-	ID   int    `json:"id"`
-	Code string `json:"code"`
-	Name string `json:"name"`
+	ID        int    `json:"id"`
+	Code      string `json:"code"`
+	ShortCode string `json:"short_code,omitempty"`
+	Name      string `json:"name"`
 }
 
 // CreateResourceRequest is the JSON body of POST /api/v1/resources.
