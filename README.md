@@ -1,6 +1,6 @@
 # lyngbak
 
-Command-line client for the [Lyngbak](https://lyngbak.com) platform: create apps, deploy from a git repository, follow logs, and manage databases, buckets, static sites, stacks, private networks and the rest of the workspace from the terminal.
+Command-line client for the [Lyngbak](https://lyngbak.com) platform: create apps, deploy from a git repository, follow logs, and manage databases, buckets, static sites, stacks, private networks, VPS machines, DNS zones and the rest of the workspace from the terminal.
 
 A single self-contained binary for macOS, Linux and Windows (amd64 and arm64).
 
@@ -73,6 +73,8 @@ To use a token you already have, run `lyngbak login --paste`, or pipe it in (`pa
 | App resources | `addons` (databases, caches, storage, logs, backups, replicas), `cronjobs` |
 | Workspace resources | `computes`, `services`, `buckets`, `static`, `stacks` |
 | Networking | `vpcs` (subnets, attachments, `vpn` gateways, devices, routes and site connections) |
+| VPS | `vps` (machines, firewall, sizes, images, `volumes`, `snapshots`, reserved `addresses`, `lb` load balancers with routes, domains and certificates, `databases` for PostgreSQL and Valkey) |
+| DNS | `dns` (zones and their `records`) |
 | Admin | `webhooks`, `credentials` (registry, git), `billing` (usage, credits, limits, spend limit, your orders, your budget), `approvals` (purchases waiting for a billing holder) |
 | Shell | `completion`, `version` |
 
@@ -93,7 +95,7 @@ A linked repository always acts in its own workspace. A flag or variable naming 
 ## Safety
 
 - Anything that deletes data, restarts workloads or affects live traffic asks first and names what is affected; `--yes` skips the prompt. Without a terminal and without `--yes`, the command refuses.
-- Anything that costs money shows the price and asks first.
+- Anything that costs money shows the price and asks first. A VPS machine shows its size's price a month while it runs; for the other VPS purchases the API answers no price ahead, so the CLI names what is bought and that it is billed by the second on Usage Billing.
 - A purchase that would take you past your spend budget in a workspace is not made: a workspace billing holder is asked to approve it, and the error names the approval. `lyngbak approvals get UUID` shows the decision; once approved, the purchase runs on its own, and running the command again does not buy it twice. `lyngbak approvals list` lists the approvals your purchases asked for, and `lyngbak billing budget` shows what you may still buy and what the workspace's Usage Billing has left under its spend limit.
 - Every create or purchase carries an `Idempotency-Key`. If its answer is lost or takes longer than 30 seconds, the CLI asks again with the same key, for up to two minutes, and the API answers with the first result instead of creating a second one. File uploads are sent once.
 - Secrets returned by the API (connection strings, access keys, env var values) are masked unless you pass `--reveal`.

@@ -42,6 +42,8 @@ func Register(root *cobra.Command) {
 	root.AddCommand(newCredentialsCmd())
 	root.AddCommand(newWebhooksCmd())
 	root.AddCommand(newVPCsCmd())
+	root.AddCommand(newVPSCmd())
+	root.AddCommand(newDNSCmd())
 	registerCompletion(root)
 	installUsageErrors(root)
 }
