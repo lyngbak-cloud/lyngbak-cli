@@ -67,7 +67,7 @@ func newVPSServer(t *testing.T) *vpsServer {
 		"/vps/databases/versions":       `["17","16"]`,
 		"/projects":                     `[{"uuid":"p-1","name":"backend"}]`,
 		"/dns":                          `[{"uuid":"z-1","name":"example.com","state":"waiting","name_servers":["ns-1.example.net"],"record_count":3}]`,
-		"/dns/z-1":                      `{"uuid":"z-1","name":"example.com","state":"waiting","name_servers":["ns-1.example.net","ns-2.example.org"]}`,
+		"/dns/z-1":                      `{"uuid":"z-1","name":"example.com","state":"waiting","region_code":"eu","name_servers":["ns-1.example.net","ns-2.example.org"]}`,
 		"/vps/databases/snapshots":      `{"snapshots":[{"uuid":"ds-1","label":"orders final","kind":"final","state":"available","engine":"postgres","engine_version":"17","source_label":"orders"}],"pagination":{"page":1,"limit":100,"total":1}}`,
 		"/vps/snapshots":                `{"snapshots":[{"uuid":"sn-1","label":"before upgrade","kind":"manual","state":"available","size_gb":40,"region_code":"eu","source_label":"web"}],"pagination":{"page":1,"limit":100,"total":1}}`,
 		"/dns/z-1/records":              `{"records":[{"name":"@","type":"A","ttl":300,"values":["203.0.113.5"]},{"name":"shop","type":"A","ttl":300,"values":[],"alias_dns_name":"shop.lb.example"}],"pagination":{"page":1,"limit":100,"total":2}}`,
@@ -357,7 +357,19 @@ func TestDNSRecordDeleteNamesTheSet(t *testing.T) {
 func TestDNSZoneGetListsTheNameServers(t *testing.T) {
 	srv := setupVPS(t)
 	r := runDNSCmd(t, []string{"get", "example.com"}, srv.URL, false, "")
-	if r.err != nil || !strings.Contains(r.stdout, "ns-2.example.org") {
+	if r.err != nil || !strings.Contains(r.stdout, "ns-2.example.org") || !strings.Contains(r.stdout, "Region:") || !strings.Contains(r.stdout, " eu") {
 		t.Errorf("err %v, stdout %s", r.err, r.stdout)
+	}
+}
+
+func TestVPSRetryShowsThePriceAndAsks(t *testing.T) {
+	srv := setupVPS(t)
+	r := runVPSCmd(t, []string{"retry", "web"}, srv.URL, false, "")
+	if r.exitCode != exit.CodeUsage || len(srv.mutations()) != 0 || !strings.Contains(r.stderr, "$18.99 a month while it runs") {
+		t.Fatalf("without a terminal or --yes: exit %d, mutations %q, stderr %s", r.exitCode, srv.mutations(), r.stderr)
+	}
+	r = runVPSCmd(t, []string{"retry", "web", "--yes"}, srv.URL, false, "")
+	if r.err != nil || strings.Join(srv.mutations(), "|") != "POST /vps/m-1/retry" {
+		t.Errorf("err %v, mutations %q", r.err, srv.mutations())
 	}
 }

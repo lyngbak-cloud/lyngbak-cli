@@ -548,10 +548,20 @@ func (d vpsDeps) newStopCmd() *cobra.Command {
 }
 
 func (d vpsDeps) newRetryCmd() *cobra.Command {
-	return vpsCommand("retry MACHINE", "Make a failed machine again",
-		"Make a machine that failed to be made again, with the same choices.", cobra.ExactArgs(1),
+	var yes bool
+	cmd := vpsCommand("retry MACHINE", "Make a failed machine again",
+		"Make a machine that failed to be made again, with the same choices. It is\n"+
+			"billed as a new machine once it runs.\n\n"+
+			"Shows the price and asks first; --yes skips the prompt.", cobra.ExactArgs(1),
 		func(cmd *cobra.Command, args []string) error {
-			return d.machineAct(cmd, args[0], nil, func(s *vpsSession, m api.VPS) (*api.VPS, error) {
+			return d.machineAct(cmd, args[0], func(s *vpsSession, m api.VPS) error {
+				sz, err := s.size(m.Size)
+				if err != nil {
+					return err
+				}
+				summary := fmt.Sprintf("About to make machine %q again: %s, %s.", m.Label, sz.Code, monthly(sz.MonthCents, " while it runs"))
+				return confirmSpend(summary, "Make it again?", yes, d.interactive, cmd.InOrStdin(), cmd.ErrOrStderr())
+			}, func(s *vpsSession, m api.VPS) (*api.VPS, error) {
 				var v *api.VPS
 				err := RetryAfterCheckout(func() error {
 					var err error
@@ -561,6 +571,8 @@ func (d vpsDeps) newRetryCmd() *cobra.Command {
 				return v, err
 			}, "Making")
 		})
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip the confirmation prompt")
+	return cmd
 }
 
 func (d vpsDeps) newResizeCmd() *cobra.Command {

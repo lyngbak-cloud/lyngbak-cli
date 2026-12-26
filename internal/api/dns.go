@@ -18,6 +18,7 @@ type DNSZone struct {
 	UUID           string   `json:"uuid"`
 	Name           string   `json:"name"`
 	State          string   `json:"state"`
+	RegionCode     string   `json:"region_code,omitempty"`
 	NameServers    []string `json:"name_servers"`
 	FailureMessage string   `json:"failure_message,omitempty"`
 	WorkingSince   string   `json:"working_since,omitempty"`

@@ -74,6 +74,9 @@ func printZone(w io.Writer, z api.DNSZone) {
 	row("Zone", z.Name)
 	row("UUID", z.UUID)
 	row("State", z.State)
+	if z.RegionCode != "" {
+		row("Region", z.RegionCode)
+	}
 	if z.FailureMessage != "" {
 		row("Failed", z.FailureMessage)
 	}
