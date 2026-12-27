@@ -30,7 +30,7 @@ const (
 		`{"code":"s1.medium","line":"Standard","cpu":2,"ram_gb":4,"disk_gb":80,"month_cents":3600}]`
 	vpsBalancerJSON = `{"uuid":"lb-1","name":"shop","kind":"http","internal":false,"state":"active","region_code":"eu","dns_name":"shop.lb.example",` +
 		`"ipv4":"198.51.100.7","https_redirect":false,"allowed_from":[],"routes":[` +
-		`{"uuid":"r-1","everything_else":false,"host":"shop.example.com","path":"/api","action":"forward","port":8080,"health_path":"/up","health_enabled":true,` +
+		`{"uuid":"r-1","everything_else":false,"host":"shop.example.com","path":"/api","action":"forward","protocol":"http","port":8080,"health_path":"/up","health_enabled":true,` +
 		`"machines":[{"instance_id":"m-1","health":"healthy"},{"instance_id":null,"health":"healthy"}]},` +
 		`{"uuid":"r-2","everything_else":true,"action":"forward","port":80,"health_enabled":true,"machines":[{"instance_id":"m-1","health":"healthy"}]}],` +
 		`"domains":[{"uuid":"d-1","name":"shop.example.com","state":"pending","automatic":true,"validation_name":"_x.shop.example.com","validation_value":"_y.acm"}],` +

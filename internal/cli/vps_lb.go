@@ -476,7 +476,11 @@ func (f *routeFlags) request(cmd *cobra.Command, s *vpsSession, base api.VPSRout
 
 func routeBase(r api.VPSRoute) api.VPSRouteRequest {
 	req := api.VPSRouteRequest{Action: r.Action, Port: r.Port, RedirectTo: r.RedirectTo, HealthPath: r.HealthPath,
-		Protocol: r.Protocol, ListenPort: r.ListenPort, HealthPort: r.HealthPort}
+		ListenPort: r.ListenPort, HealthPort: r.HealthPort}
+	// The API names an HTTP route's protocol "http" but takes only tcp or udp back.
+	if r.Protocol == "tcp" || r.Protocol == "udp" {
+		req.Protocol = r.Protocol
+	}
 	if !r.EverythingElse {
 		host, path := r.Host, r.Path
 		req.Host, req.Path = &host, &path
