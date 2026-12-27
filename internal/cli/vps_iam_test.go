@@ -64,10 +64,15 @@ func setupIAM(t *testing.T) *iamServer {
 			_, _ = w.Write([]byte(`{"name":"terraform","access_key_id":"AKIA1","active":false}`))
 		case strings.HasPrefix(r.URL.Path, "/vps/iam/roles"):
 			_, _ = w.Write([]byte(role))
+		case strings.Contains(string(b), "Condition"):
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"errors":"Condition is not supported"}`))
 		case strings.HasPrefix(r.URL.Path, "/vps/iam/policies"):
 			_, _ = w.Write([]byte(policy))
-		case r.URL.Path == "/vps/m-1/role":
+		case r.URL.Path == "/vps/m-1/role" && strings.Contains(string(b), `"role":""`):
 			_, _ = w.Write([]byte(`{"role":null}`))
+		case r.URL.Path == "/vps/m-1/role":
+			_, _ = w.Write([]byte(`{"role":"dns-certs"}`))
 		default:
 			t.Errorf("unexpected request: %s", line)
 		}
@@ -221,8 +226,8 @@ func TestVPSRoleGivesOrTakesOffAMachinesRole(t *testing.T) {
 	if r := runVPSCmd(t, []string{"role", "web"}, srv.URL, false, ""); r.exitCode != exit.CodeUsage {
 		t.Fatalf("neither a role nor --none: exit %d", r.exitCode)
 	}
-	if r := runVPSCmd(t, []string{"role", "web", "dns-certs"}, srv.URL, false, ""); r.err != nil {
-		t.Fatalf("give: %v", r.err)
+	if r := runVPSCmd(t, []string{"role", "web", "dns-certs"}, srv.URL, false, ""); r.err != nil || !strings.Contains(r.stdout, "has the role dns-certs") {
+		t.Fatalf("give: %v\n%s", r.err, r.stdout)
 	}
 	if r := runVPSCmd(t, []string{"role", "web", "--none"}, srv.URL, false, ""); r.exitCode != exit.CodeUsage {
 		t.Fatalf("--none without --yes: exit %d", r.exitCode)
@@ -237,5 +242,13 @@ func TestVPSRoleGivesOrTakesOffAMachinesRole(t *testing.T) {
 	}
 	if !strings.Contains(r.stdout, "has no role") {
 		t.Errorf("stdout:\n%s", r.stdout)
+	}
+}
+
+func TestIAMPolicyRefusedByTheGatewayPrintsItsReason(t *testing.T) {
+	srv := setupIAM(t)
+	r := runVPSCmd(t, []string{"iam", "policies", "create", "home", "-f", "-"}, srv.URL, false, `{"Version":"2012-10-17","Statement":[{"Condition":{}}]}`)
+	if r.exitCode != exit.CodeNetwork || r.err == nil || !strings.Contains(r.err.Error(), "Condition is not supported") {
+		t.Fatalf("exit %d, err %v", r.exitCode, r.err)
 	}
 }
