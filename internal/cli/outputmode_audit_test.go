@@ -239,6 +239,27 @@ func jsonAuditCases() map[string]auditRun {
 			return runVPCsCmd(t, args, srv.URL, false, "")
 		}
 	}
+	vps := func(args ...string) auditRun {
+		return func(t *testing.T) appsResult {
+			srv := setupVPS(t)
+			jsonMode(t)
+			return runVPSCmd(t, args, srv.URL, false, "")
+		}
+	}
+	iam := func(args ...string) auditRun {
+		return func(t *testing.T) appsResult {
+			srv := setupIAM(t)
+			jsonMode(t)
+			return runVPSCmd(t, append([]string{"iam"}, args...), srv.URL, false, "")
+		}
+	}
+	dns := func(args ...string) auditRun {
+		return func(t *testing.T) appsResult {
+			srv := setupVPS(t)
+			jsonMode(t)
+			return runDNSCmd(t, args, srv.URL, false, "")
+		}
+	}
 	webhooks := func(args ...string) auditRun {
 		return func(t *testing.T) appsResult {
 			srv := setupWebhooks(t)
@@ -359,6 +380,43 @@ func jsonAuditCases() map[string]auditRun {
 		"lyngbak vpcs vpn routes list":  vpn("vpn", "routes", "list", "v-1"),
 		"lyngbak vpcs vpn sites":        vpn("vpn", "sites", "v-1"),
 		"lyngbak vpcs vpn sites list":   vpn("vpn", "sites", "list", "v-1"),
+
+		"lyngbak vps":                          vps(),
+		"lyngbak vps list":                     vps("list"),
+		"lyngbak vps get":                      vps("get", "web"),
+		"lyngbak vps sizes":                    vps("sizes"),
+		"lyngbak vps images":                   vps("images", "--region", "eu"),
+		"lyngbak vps firewall":                 vps("firewall", "web"),
+		"lyngbak vps volumes":                  vps("volumes"),
+		"lyngbak vps volumes list":             vps("volumes", "list"),
+		"lyngbak vps volumes get":              vps("volumes", "get", "data"),
+		"lyngbak vps snapshots":                vps("snapshots"),
+		"lyngbak vps snapshots list":           vps("snapshots", "list"),
+		"lyngbak vps snapshots get":            vps("snapshots", "get", "before upgrade"),
+		"lyngbak vps addresses":                vps("addresses"),
+		"lyngbak vps addresses list":           vps("addresses", "list"),
+		"lyngbak vps lb":                       vps("lb"),
+		"lyngbak vps lb list":                  vps("lb", "list"),
+		"lyngbak vps lb get":                   vps("lb", "get", "shop"),
+		"lyngbak vps lb routes":                vps("lb", "routes", "shop"),
+		"lyngbak vps databases":                vps("databases"),
+		"lyngbak vps databases list":           vps("databases", "list"),
+		"lyngbak vps databases get":            vps("databases", "get", "orders"),
+		"lyngbak vps databases versions":       vps("databases", "versions", "--engine", "postgres", "--region", "eu"),
+		"lyngbak vps databases snapshots":      vps("databases", "snapshots"),
+		"lyngbak vps databases snapshots list": vps("databases", "snapshots", "list"),
+		"lyngbak vps iam keys":                 iam("keys"),
+		"lyngbak vps iam keys list":            iam("keys", "list"),
+		"lyngbak vps iam roles":                iam("roles"),
+		"lyngbak vps iam roles list":           iam("roles", "list"),
+		"lyngbak vps iam roles get":            iam("roles", "get", "dns-certs"),
+		"lyngbak vps iam policies":             iam("policies"),
+		"lyngbak vps iam policies list":        iam("policies", "list"),
+		"lyngbak vps iam policies get":         iam("policies", "get", "zone-records"),
+		"lyngbak dns":                          dns(),
+		"lyngbak dns list":                     dns("list"),
+		"lyngbak dns get":                      dns("get", "example.com"),
+		"lyngbak dns records":                  dns("records", "example.com"),
 
 		"lyngbak webhooks":      webhooks(),
 		"lyngbak webhooks list": webhooks("list"),
