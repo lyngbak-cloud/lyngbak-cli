@@ -102,7 +102,7 @@ func newVPSServer(t *testing.T) *vpsServer {
 		case strings.HasPrefix(r.URL.Path, "/vps/databases"):
 			_, _ = w.Write([]byte(vpsDatabaseJSON))
 		case strings.HasPrefix(r.URL.Path, "/vps/m-1/firewall_rules"):
-			_, _ = w.Write([]byte(`[]`))
+			_, _ = w.Write([]byte(`{"name":"HTTP","protocol":"tcp","from_port":80,"to_port":80,"sources":["0.0.0.0/0","::/0"],"description":"TCP 80 from Anywhere"}`))
 		case strings.HasPrefix(r.URL.Path, "/dns/z-1/records"):
 			_, _ = w.Write([]byte(`{"name":"www","type":"CNAME","ttl":300,"values":["shop.example.com"]}`))
 		case strings.HasPrefix(r.URL.Path, "/dns"):
@@ -242,6 +242,26 @@ func TestVPSRefusesALabelTwoMachinesShare(t *testing.T) {
 	}
 }
 
+func TestVPSGetSaysWhereItsAddressComesFrom(t *testing.T) {
+	srv := setupVPS(t)
+	r := runVPSCmd(t, []string{"get", "web"}, srv.URL, false, "")
+	if r.err != nil || !strings.Contains(r.stdout, "from the pool") || strings.Contains(r.stdout, "public_ipv4") {
+		t.Errorf("err %v, stdout %s", r.err, r.stdout)
+	}
+}
+
+func TestVPSDatabaseStateNamesTheGatewayOnlyWhenItSaysOtherwise(t *testing.T) {
+	for _, c := range []struct{ state, gateway, want string }{
+		{"running", "available", "running (available)"},
+		{"failed", "failed", "failed"},
+		{"creating", "", "creating"},
+	} {
+		if got := databaseState(api.VPSDatabase{State: c.state, GatewayStatus: c.gateway}); got != c.want {
+			t.Errorf("%s/%s: %q", c.state, c.gateway, got)
+		}
+	}
+}
+
 func TestVPSUpdateTakesProjectOrNoProject(t *testing.T) {
 	srv := setupVPS(t)
 	r := runVPSCmd(t, []string{"update", "web", "--project", "backend", "--no-project"}, srv.URL, false, "")
@@ -251,6 +271,17 @@ func TestVPSUpdateTakesProjectOrNoProject(t *testing.T) {
 	r = runVPSCmd(t, []string{"update", "web", "--no-project"}, srv.URL, false, "")
 	if r.err != nil || strings.Join(srv.mutations(), "|") != `PUT /vps/m-1 {"project_id":""}` {
 		t.Errorf("err %v, mutations %q", r.err, srv.mutations())
+	}
+}
+
+func TestVPSFirewallAddNamesTheRuleTheAPIOpened(t *testing.T) {
+	srv := setupVPS(t)
+	r := runVPSCmd(t, []string{"firewall", "add", "web", "--preset", "http"}, srv.URL, false, "")
+	if r.err != nil || strings.Join(srv.mutations(), "|") != `POST /vps/m-1/firewall_rules {"what":"http"}` {
+		t.Fatalf("err %v, mutations %q", r.err, srv.mutations())
+	}
+	if !strings.Contains(r.stdout, "TCP 80 from Anywhere") {
+		t.Errorf("stdout %q", r.stdout)
 	}
 }
 

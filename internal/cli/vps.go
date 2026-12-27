@@ -277,7 +277,7 @@ func printMachine(w io.Writer, v api.VPS) {
 	row("Size", v.Size)
 	row("Region", dash(v.RegionCode))
 	row("Image", dash(v.ImageName))
-	row("Address", dash(v.AddressKind))
+	row("Address", addressKindText(v.AddressKind))
 	row("Public IPv4", dash(v.PublicIPv4))
 	row("Private IPv4", dash(v.PrivateIPv4))
 	row("IPv6", dash(v.IPv6))
@@ -779,12 +779,12 @@ func (d vpsDeps) newFirewallAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			rules, err := s.client.AddVPSFirewallRule(s.ctx, m.UUID, api.AddVPSFirewallRuleRequest{What: preset, Protocol: protocol, Ports: ports, Sources: from})
+			rule, err := s.client.AddVPSFirewallRule(s.ctx, m.UUID, api.AddVPSFirewallRuleRequest{What: preset, Protocol: protocol, Ports: ports, Sources: from})
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Opened on machine %s:\n", m.Label)
-			return firewallTable(cmd.OutOrStdout(), rules)
+			fmt.Fprintf(cmd.OutOrStdout(), "Opened %s on machine %s. Its row ids: lyngbak vps firewall %s\n", rule.Description, m.Label, m.Label)
+			return nil
 		})
 	cmd.Flags().StringVar(&preset, "preset", "", "ssh, http, https or postgresql")
 	cmd.Flags().StringVar(&protocol, "protocol", "", "tcp, udp, icmp or all")
@@ -832,4 +832,14 @@ func (d vpsDeps) newFirewallRemoveCmd() *cobra.Command {
 		})
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip the confirmation prompt")
 	return cmd
+}
+
+func addressKindText(kind string) string {
+	switch kind {
+	case "public_ipv4":
+		return "from the pool, released when it stops"
+	case "reserved_ipv4":
+		return "reserved, kept when it stops"
+	}
+	return dash(kind)
 }

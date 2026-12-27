@@ -520,16 +520,16 @@ func (c *Client) ListVPSFirewallRules(ctx context.Context, uuid string) ([]VPSFi
 	return rs, c.get(ctx, vpsPath(uuid)+"/firewall_rules", &rs)
 }
 
-// AddVPSFirewallRule calls POST /vps/{uuid}/firewall_rules.
-func (c *Client) AddVPSFirewallRule(ctx context.Context, uuid string, req AddVPSFirewallRuleRequest) ([]VPSFirewallRule, error) {
-	var rs []VPSFirewallRule
-	return rs, c.send(ctx, http.MethodPost, vpsPath(uuid)+"/firewall_rules", req, &rs)
+// AddVPSFirewallRule calls POST /vps/{uuid}/firewall_rules, which answers the rule it opened.
+func (c *Client) AddVPSFirewallRule(ctx context.Context, uuid string, req AddVPSFirewallRuleRequest) (VPSFirewallRule, error) {
+	var r VPSFirewallRule
+	return r, c.send(ctx, http.MethodPost, vpsPath(uuid)+"/firewall_rules", req, &r)
 }
 
-// RemoveVPSFirewallRule calls DELETE /vps/{uuid}/firewall_rules.
-func (c *Client) RemoveVPSFirewallRule(ctx context.Context, uuid string, ids []string) ([]VPSFirewallRule, error) {
-	var rs []VPSFirewallRule
-	return rs, c.send(ctx, http.MethodDelete, vpsPath(uuid)+"/firewall_rules", map[string][]string{"ids": ids}, &rs)
+// RemoveVPSFirewallRule calls DELETE /vps/{uuid}/firewall_rules, which answers the row it closed.
+func (c *Client) RemoveVPSFirewallRule(ctx context.Context, uuid string, ids []string) (VPSFirewallRule, error) {
+	var r VPSFirewallRule
+	return r, c.send(ctx, http.MethodDelete, vpsPath(uuid)+"/firewall_rules", map[string][]string{"ids": ids}, &r)
 }
 
 // ListVPSVolumes calls GET /vps/volumes for every page.

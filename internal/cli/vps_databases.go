@@ -137,7 +137,7 @@ func printDatabase(w io.Writer, db api.VPSDatabase) {
 	row("Label", db.Label)
 	row("UUID", db.UUID)
 	row("Engine", db.Engine+" "+db.EngineVersion)
-	row("State", db.State+" ("+dash(db.GatewayStatus)+")")
+	row("State", databaseState(db))
 	row("Size", db.Size)
 	row("Region", dash(db.RegionCode))
 	if db.Engine == "valkey" {
@@ -677,4 +677,11 @@ func (d vpsDeps) newDatabaseSnapshotsCmd() *cobra.Command {
 	del.Flags().BoolVarP(&delYes, "yes", "y", false, "Skip the confirmation prompt")
 	cmd.AddCommand(ls, create, del)
 	return cmd
+}
+
+func databaseState(db api.VPSDatabase) string {
+	if db.GatewayStatus == "" || db.GatewayStatus == db.State {
+		return db.State
+	}
+	return db.State + " (" + db.GatewayStatus + ")"
 }
