@@ -837,9 +837,9 @@ func (d vpsDeps) newFirewallRemoveCmd() *cobra.Command {
 func addressKindText(kind string) string {
 	switch kind {
 	case "public_ipv4":
-		return "from the pool, released when it stops"
+		return "from the pool, given back when the machine stops; a start brings a new one"
 	case "reserved_ipv4":
-		return "reserved, kept when it stops"
+		return "reserved, stays the workspace's while the machine is stopped and after it is deleted"
 	}
 	return dash(kind)
 }
