@@ -151,6 +151,7 @@ type request struct {
 	in      any // optional request body; encoded as JSON when non-nil
 	out     any // optional response target; decoded from JSON when non-nil
 	headers map[string]string
+	once    bool // a POST whose answer is never stored, so it cannot be asked for again
 }
 
 // do performs an authenticated request and decodes a JSON response. It
@@ -170,13 +171,16 @@ func (c *Client) do(ctx context.Context, r request) error {
 	// The API replays the first answer to a POST sent again with the same
 	// key, so a POST whose answer was lost can be sent again safely.
 	key := ""
-	if r.method == http.MethodPost && r.headers[IdempotencyHeader] == "" {
+	if r.method == http.MethodPost && !r.once && r.headers[IdempotencyHeader] == "" {
 		key = newIdempotencyKey()
 	}
 
 	resp, req, err := c.exchange(ctx, r, endpoint, payload, key)
 	if err != nil && key != "" && ctx.Err() == nil {
 		resp, req, err = c.resend(ctx, r, endpoint, payload, key, err)
+	}
+	if err != nil && r.once && unanswered(err) {
+		err = exit.Wrap(exitCode(err), fmt.Errorf("%w; %s", err, maybeDone))
 	}
 	if err != nil {
 		return err

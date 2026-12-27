@@ -73,7 +73,7 @@ To use a token you already have, run `lyngbak login --paste`, or pipe it in (`pa
 | App resources | `addons` (databases, caches, storage, logs, backups, replicas), `cronjobs` |
 | Workspace resources | `computes`, `services`, `buckets`, `static`, `stacks` |
 | Networking | `vpcs` (subnets, attachments, `vpn` gateways, devices, routes and site connections) |
-| VPS | `vps` (machines, firewall, sizes, images, `volumes`, `snapshots`, reserved `addresses`, `lb` load balancers with routes, domains and certificates, `databases` for PostgreSQL and Valkey) |
+| VPS | `vps` (machines, firewall, sizes, images, `volumes`, `snapshots`, reserved `addresses`, `lb` load balancers with routes, domains and certificates, `databases` for PostgreSQL and Valkey, `iam` access keys, roles and policies, and a machine's `role`) |
 | DNS | `dns` (zones and their `records`) |
 | Admin | `webhooks`, `credentials` (registry, git), `billing` (usage, credits, limits, spend limit, your orders, your budget), `approvals` (purchases waiting for a billing holder) |
 | Shell | `completion`, `version` |
@@ -100,6 +100,7 @@ A linked repository always acts in its own workspace. A flag or variable naming 
 - Every create or purchase carries an `Idempotency-Key`. If its answer is lost or takes longer than 30 seconds, the CLI asks again with the same key, for up to two minutes, and the API answers with the first result instead of creating a second one. File uploads are sent once.
 - Secrets returned by the API (connection strings, access keys, env var values) are masked unless you pass `--reveal`.
 - Secret input (registry tokens, pre-shared keys, VPN keys) comes from a file or a pipe, never a flag value.
+- A VPS access key's secret is answered once and kept nowhere, so `lyngbak vps iam keys create` needs `--reveal`, and is sent once rather than asked again: if its answer is lost, delete the key and make another.
 
 ## Scripting
 

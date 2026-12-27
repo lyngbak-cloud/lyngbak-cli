@@ -246,6 +246,13 @@ func jsonAuditCases() map[string]auditRun {
 			return runVPSCmd(t, args, srv.URL, false, "")
 		}
 	}
+	iam := func(args ...string) auditRun {
+		return func(t *testing.T) appsResult {
+			srv := setupIAM(t)
+			jsonMode(t)
+			return runVPSCmd(t, append([]string{"iam"}, args...), srv.URL, false, "")
+		}
+	}
 	dns := func(args ...string) auditRun {
 		return func(t *testing.T) appsResult {
 			srv := setupVPS(t)
@@ -398,6 +405,14 @@ func jsonAuditCases() map[string]auditRun {
 		"lyngbak vps databases versions":       vps("databases", "versions", "--engine", "postgres", "--region", "eu"),
 		"lyngbak vps databases snapshots":      vps("databases", "snapshots"),
 		"lyngbak vps databases snapshots list": vps("databases", "snapshots", "list"),
+		"lyngbak vps iam keys":                 iam("keys"),
+		"lyngbak vps iam keys list":            iam("keys", "list"),
+		"lyngbak vps iam roles":                iam("roles"),
+		"lyngbak vps iam roles list":           iam("roles", "list"),
+		"lyngbak vps iam roles get":            iam("roles", "get", "dns-certs"),
+		"lyngbak vps iam policies":             iam("policies"),
+		"lyngbak vps iam policies list":        iam("policies", "list"),
+		"lyngbak vps iam policies get":         iam("policies", "get", "zone-records"),
 		"lyngbak dns":                          dns(),
 		"lyngbak dns list":                     dns("list"),
 		"lyngbak dns get":                      dns("get", "example.com"),

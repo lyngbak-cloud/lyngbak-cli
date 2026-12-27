@@ -52,7 +52,8 @@ func newVPSCmdWith(newClient clientFactory, interactive func(io.Reader) bool) *c
 	cmd.AddCommand(d.newListCmd(), d.newGetCmd(), d.newCreateCmd(), d.newUpdateCmd(), d.newDeleteCmd(),
 		d.newStartCmd(), d.newStopCmd(), d.newRetryCmd(), d.newResizeCmd(), d.newBackupsCmd(), d.newIPv4Cmd(),
 		d.newSizesCmd(), d.newImagesCmd(), d.newFirewallCmd(),
-		d.newVolumesCmd(), d.newSnapshotsCmd(), d.newAddressesCmd(), d.newBalancersCmd(), d.newDatabasesCmd())
+		d.newVolumesCmd(), d.newSnapshotsCmd(), d.newAddressesCmd(), d.newBalancersCmd(), d.newDatabasesCmd(),
+		d.newRoleCmd(), d.newIAMCmd())
 	return cmd
 }
 
