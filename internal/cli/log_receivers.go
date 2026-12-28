@@ -380,8 +380,8 @@ func (d logDeps) newUpdateCmd() *cobra.Command {
 		Long: "Change a log receiver; only the flags given change, and the output says what\n" +
 			"changed.\n\n" +
 			"Lines written while a receiver is paused are not sent later. Pausing it, or\n" +
-			"dropping a source, asks first when some logs would then be kept nowhere;\n" +
-			"--yes skips the question.\n\n" +
+			"dropping a source or sending elsewhere, asks first when some logs would then\n" +
+			"be kept nowhere; --yes skips the question, and prints them as a warning.\n\n" +
 			"Sending to another address or app, or changing the CA or TLS name, needs the\n" +
 			"credentials again, because they cannot be read back. --auth replaces them.\n\n" +
 			logSourcesHelp + "\n\n" + logCredentialsHelp,
@@ -391,6 +391,11 @@ func (d logDeps) newUpdateCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if paused && resumed {
 				return exit.New(exit.CodeUsage, "--paused and --resumed cannot be combined")
+			}
+			for _, flag := range []string{"paused", "resumed", "no-ca", "no-tls-name", "no-parse-json"} {
+				if cmd.Flags().Changed(flag) && cmd.Flags().Lookup(flag).Value.String() == "false" {
+					return exit.New(exit.CodeUsage, "--"+flag+" takes no value; leave it out, or see lyngbak log-receivers update --help for the opposite")
+				}
 			}
 			var enabled *bool
 			if paused || resumed {
@@ -469,7 +474,7 @@ func (d logDeps) update(cmd *cobra.Command, ident string, f logReceiverFlags, na
 		return nil
 	}
 
-	if req.Enabled != nil || req.Sources != nil || req.TargetAppUUID != nil {
+	if req.Enabled != nil || req.Sources != nil || logDestination(next) != logDestination(r) {
 		loss, err := d.receiverLoss(ctx, client, all, r.UUID, &next)
 		if err != nil {
 			return err
@@ -622,5 +627,5 @@ func (d logDeps) receiverLoss(ctx context.Context, client *api.Client, all []api
 	if next != nil {
 		after.receivers = append(after.receivers, *next)
 	}
-	return findLogLoss(ctx, client, before, after), nil
+	return findLogLoss(ctx, client, before, after, true), nil
 }

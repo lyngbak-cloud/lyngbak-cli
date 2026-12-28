@@ -60,11 +60,12 @@ type LogRoutingChange struct {
 }
 
 type LogWorkload struct {
-	UUID     string       `json:"uuid"`
-	Region   *Region      `json:"region"`
-	Workers  []struct{}   `json:"workers"`
-	Cronjobs []struct{}   `json:"cronjobs"`
-	Addons   []Attachment `json:"addons"`
+	UUID      string       `json:"uuid"`
+	PublicURL string       `json:"public_url"`
+	Region    *Region      `json:"region"`
+	Workers   []struct{}   `json:"workers"`
+	Cronjobs  []struct{}   `json:"cronjobs"`
+	Addons    []Attachment `json:"addons"`
 }
 
 func (c *Client) GetLogRouting(ctx context.Context, projectUUID string) (*LogRouting, error) {

@@ -5,6 +5,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -59,12 +61,11 @@ func TestLogSwitches(t *testing.T) {
 		body string
 		want string
 	}{
-		{storage("on"), oneCell("workspace", testWorkspace, "log_storage", "on"), "Log storage is on for workspace"},
+		{storage("on", "--all"), oneCell("workspace", testWorkspace, "log_storage", "on"), "Log storage is on for workspace"},
 		{storage("off", "--project", "SHOP", "--yes"), oneCell("project", "p-1", "log_storage", "off"), `Log storage is off for project "shop"`},
 		{storage("inherit", "--app", "web"), oneCell("app", "a-1", "log_storage", "inherit"), `App "web" now inherits log storage: on, from workspace`},
-		{storage("off", "--app", "twin", "--project", "shop", "--yes"), oneCell("app", "a-5", "log_storage", "off"), `app "twin"`},
 		{storage("on", "--service", "db"), oneCell("service", "s-1", "log_storage", "on"), `service "postgres-service-abc"`},
-		{receivers("off", "search"), oneCell("workspace", testWorkspace, "r-1", "off"), "Log receiver search is off for workspace"},
+		{receivers("off", "search", "--all", "--yes"), oneCell("workspace", testWorkspace, "r-1", "off"), "Log receiver search is off for workspace"},
 		{receivers("on", "inside", "--app", "web"), oneCell("app", "a-1", "r-2", "on"), `Log receiver inside is on for app "web"`},
 		{receivers("inherit", "search", "--app", "site"), oneCell("app", "a-3", "r-1", "inherit"), "on, from workspace"},
 	}
@@ -80,21 +81,13 @@ func TestLogSwitches(t *testing.T) {
 	t.Run("already so", func(t *testing.T) {
 		srv := setupLogs(t)
 		srv.unchanged = true
-		r := runLogCmd(t, storage("on"), srv.URL, false, "")
+		r := runLogCmd(t, storage("on", "--all"), srv.URL, false, "")
 		wantOK(t, r)
 		wantText(t, r.stdout, "already")
 	})
-	t.Run("the environment does not narrow it, and that is said", func(t *testing.T) {
-		srv := setupLogs(t)
-		t.Setenv("LYNGBAK_APP", "web")
-		r := runLogCmd(t, storage("on"), srv.URL, false, "")
-		wantOK(t, r)
-		srv.wantWrite(t, "PUT /log_routing", oneCell("workspace", testWorkspace, "log_storage", "on"))
-		wantText(t, r.stderr, "whole workspace", `"web"`)
-	})
 	t.Run("a paused receiver", func(t *testing.T) {
 		srv := setupLogs(t)
-		r := runLogCmd(t, receivers("on", "inside"), srv.URL, false, "")
+		r := runLogCmd(t, receivers("on", "inside", "--all"), srv.URL, false, "")
 		wantOK(t, r)
 		wantText(t, r.stderr, "paused", "--resumed")
 	})
@@ -106,17 +99,19 @@ func TestLogSwitchRefusals(t *testing.T) {
 		code int
 		want string
 	}{
-		{storage("inherit"), exit.CodeUsage, "nothing to inherit from"},
-		{receivers("inherit", "search"), exit.CodeUsage, "nothing to inherit from"},
+		{storage("inherit", "--all"), exit.CodeUsage, "nothing to inherit from"},
+		{receivers("inherit", "search", "--all"), exit.CodeUsage, "nothing to inherit from"},
+		{storage("off", "--app", "web", "--all", "--yes"), exit.CodeUsage, "cannot be combined"},
+		{storage("off", "--app", "twin", "--project", "shop", "--yes"), exit.CodeUsage, "cannot be combined"},
 		{storage("off", "--app", "web", "--service", "db"), exit.CodeUsage, "cannot be combined"},
 		{storage("off", "--service", "db", "--project", "shop"), exit.CodeUsage, "cannot be combined"},
 		{storage("off", "--app", "", "--yes"), exit.CodeUsage, "--app"},
 		{storage("off", "--project", " ", "--yes"), exit.CodeUsage, "--project"},
 		{storage("off", "--service", "", "--yes"), exit.CodeUsage, "--service"},
 		{storage("off", "--app", "nope"), exit.CodeNotFound, "nope"},
-		{storage("off", "--app", "twin"), exit.CodeUsage, "twin"},
+		{storage("off", "--app", "twin"), exit.CodeUsage, "UUID"},
 		{storage("off", "--service", "nope"), exit.CodeNotFound, "nope"},
-		{receivers("off", "nope"), exit.CodeNotFound, `log receiver "nope" not found`},
+		{receivers("off", "nope", "--all"), exit.CodeNotFound, `log receiver "nope" not found`},
 	}
 	for _, tc := range cases {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
@@ -142,17 +137,23 @@ func TestLogChangesThatKeepLogsNowhereAsk(t *testing.T) {
 		names []string
 		not   []string
 	}{
-		{"storage off where a receiver takes only part", nil, storage("off"),
+		{"storage off where a receiver takes only part", nil, storage("off", "--all"),
 			[]string{`app "web" (project shop): database lines`, `service "db" (project shop)`, `app "site" (project blog)`}, []string{"hobby"}},
 		{"storage off for an app no receiver gets", nil, storage("off", "--app", "site"), []string{`app "site" (project blog)`}, []string{"web", "db"}},
 		{"storage inherited from off", func(s *logServer) {
 			storageOff(s)
 			s.routing.Rows[6] = automaticOff(routedRow("app", "a-3", "site", "p-2", "on"), "r-1")
 		}, storage("inherit", "--app", "site"), []string{`app "site"`}, []string{"web"}},
-		{"receiver off", storageOff, receivers("off", "search"), []string{`app "web" (project shop)`}, []string{"site", "hobby", "db", "database"}},
+		{"receiver off", storageOff, receivers("off", "search", "--all"), []string{`app "web" (project shop)`}, []string{"site", "hobby", "db", "database"}},
 		{"receiver off for an app", storageOff, receivers("off", "search", "--app", "web"), []string{`app "web" (project shop)`}, []string{"site"}},
 		{"receiver paused", storageOff, receivers("update", "search", "--paused"), []string{`app "web" (project shop)`}, []string{"site"}},
 		{"receiver without a source", storageOff, receivers("update", "search", "--sources", "app"), []string{`app "web" (project shop): worker lines`}, []string{"site"}},
+		{"receiver moved to an app", storageOff, receivers("update", "search", "--target-app", "far", "--target-port", "9200", "--target-scheme", "http", "--auth", "none"),
+			[]string{`app "web" (project shop)`}, []string{"site"}},
+		{"receiver moved to the app's own domain", func(s *logServer) {
+			storageOff(s)
+			s.domains = map[string]string{"a-1": "web.example.com"}
+		}, receivers("update", "search", "--endpoint", "https://web.example.com", "--auth", "none"), []string{`app "web" (project shop)`}, []string{"site"}},
 		{"receiver deleted", storageOff, receivers("delete", "search"), []string{"kept nowhere", `app "web" (project shop)`}, []string{"site"}},
 	}
 	for _, tc := range cases {
@@ -196,7 +197,7 @@ func TestLogChangesThatKeepLogsDoNotAsk(t *testing.T) {
 		setup func(*logServer)
 		args  []string
 	}{
-		{"receiver off while stored", nil, receivers("off", "search")},
+		{"receiver off while stored", nil, receivers("off", "search", "--project", "shop")},
 		{"pause while stored", nil, receivers("update", "search", "--paused")},
 		{"another receiver gets them", func(s *logServer) {
 			s.receivers = strings.ReplaceAll(s.receivers, `"platform"]`, `"platform","database"]`)
@@ -204,7 +205,8 @@ func TestLogChangesThatKeepLogsDoNotAsk(t *testing.T) {
 		{"already nowhere before", func(s *logServer) {
 			storageOff(s)
 			s.routing.Rows[2] = routedRow("app", "a-1", "web", "p-1", "on")
-		}, receivers("off", "search")},
+		}, receivers("off", "search", "--project", "shop")},
+		{"another address of the receiver", storageOff, receivers("update", "search", "--endpoint", "https://search.example.com:9200/new")},
 		{"a cron service whose lines are sent", func(s *logServer) {
 			s.services = strings.Replace(s.services, `"service_type":"postgres"`, `"service_type":"cronjob"`, 1)
 		}, storage("off", "--service", "db")},
@@ -235,7 +237,7 @@ func TestLogLossOfAPrivateReceiver(t *testing.T) {
 		return srv
 	}
 	srv := setup(t)
-	r := runLogCmd(t, storage("off"), srv.URL, false, "")
+	r := runLogCmd(t, storage("off", "--all"), srv.URL, false, "")
 	wantFailure(t, r, exit.CodeUsage, "--yes")
 	wantText(t, r.stderr, `app "site" (project blog)`, `app "far" (project blog)`, "Could not tell", `service "db" (project shop)`)
 	if strings.Contains(r.stderr, `"web"`) {
@@ -254,13 +256,16 @@ func TestLogLossWithoutTheWholePicture(t *testing.T) {
 	srv := limited(t)
 	r := runLogCmd(t, storage("off", "--app", "web"), srv.URL, false, "")
 	wantFailure(t, r, exit.CodeUsage, "--yes")
-	wantText(t, r.stderr, "Could not tell", `app "web" (project shop)`, "only some projects")
+	wantText(t, r.stderr, "Could not tell", `app "web" (project shop)`, "only the names of the receivers")
+	if strings.Contains(r.stderr, "other apps") {
+		t.Errorf("a change of one app cannot reach others:\n%s", r.stderr)
+	}
 	srv.wantNoWrite(t)
 	wantText(t, runLogCmd(t, receivers("routing"), srv.URL, false, "").stderr, "Only the projects")
 
 	srv = limited(t)
 	storageOff(srv)
-	r = runLogCmd(t, receivers("off", "search"), srv.URL, false, "")
+	r = runLogCmd(t, receivers("off", "search", "--all"), srv.URL, false, "")
 	wantFailure(t, r, exit.CodeUsage, "--yes")
 	wantText(t, r.stderr, "only some projects")
 
@@ -305,15 +310,148 @@ func TestLogLossWhenTheAppsCannotBeRead(t *testing.T) {
 	srv.appsDown = true
 	srv.receivers = "[" + strings.Replace(logSearchJSON, `"sources":[`, `"sources":["database",`, 1) + "]"
 	srv.routing.Rows = srv.routing.Rows[:5]
-	r := runLogCmd(t, storage("off"), srv.URL, false, "")
+	r := runLogCmd(t, storage("off", "--all"), srv.URL, false, "")
 	if r.err == nil {
 		t.Error("went ahead without asking")
 	}
 	srv.wantNoWrite(t)
 	wantText(t, r.stderr, "the apps could not be read")
-	if strings.Contains(r.stderr, "New logs of these") {
+	if strings.Contains(r.stderr, "new logs of these would then") {
 		t.Errorf("claims a loss it cannot know: %s", r.stderr)
 	}
-	wantOK(t, runLogCmd(t, storage("off", "--yes"), srv.URL, false, ""))
+	wantOK(t, runLogCmd(t, storage("off", "--all", "--yes"), srv.URL, false, ""))
 	srv.wantWrite(t, "PUT /log_routing", oneCell("workspace", testWorkspace, "log_storage", "off"))
+}
+
+func TestLogSwitchesNeedAScope(t *testing.T) {
+	for _, args := range [][]string{storage("on"), storage("off", "--yes"), storage("inherit"), storage("off", "--all=false", "--yes"),
+		receivers("on", "search"), receivers("off", "search", "--yes"), receivers("inherit", "search")} {
+		srv := setupLogs(t)
+		t.Setenv("LYNGBAK_APP", "web")
+		t.Setenv(envProjectName, "shop")
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".lyngbak.yaml"), []byte("workspace_id: "+testWorkspace+"\napp: web\napp_id: "+testWorkspace+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(dir)
+		wantFailure(t, runLogCmd(t, args, srv.URL, true, "y\n"), exit.CodeUsage, "--project", "--app", "--service", "--all")
+		if len(srv.reqs) != 0 {
+			t.Errorf("%v: requests = %v", args, srv.reqs)
+		}
+	}
+}
+
+func TestLogOffForTheWorkspaceAlwaysAsks(t *testing.T) {
+	everything := func(s *logServer) {
+		s.receivers = strings.ReplaceAll(s.receivers, `"platform"]`, `"platform","database"]`)
+		s.routing.Rows = s.routing.Rows[:5]
+	}
+	for _, args := range [][]string{storage("off", "--all"), receivers("off", "search", "--all")} {
+		srv := setupLogs(t)
+		everything(srv)
+		r := runLogCmd(t, args, srv.URL, false, "")
+		wantFailure(t, r, exit.CodeUsage, "--yes")
+		wantText(t, r.stderr, "without a setting of its own")
+		if strings.Contains(r.stderr, "kept nowhere") {
+			t.Errorf("claims a loss:\n%s", r.stderr)
+		}
+		wantFailure(t, runLogCmd(t, args, srv.URL, true, "n\n"), exit.CodeCancelled)
+		srv.wantNoWrite(t)
+		wantOK(t, runLogCmd(t, append(args, "--yes"), srv.URL, false, ""))
+	}
+	srv := setupLogs(t)
+	r := runLogCmd(t, storage("off", "--all", "--yes"), srv.URL, false, "")
+	wantOK(t, r)
+	wantText(t, r.stderr, "Warning: new logs of these would then be kept nowhere", `app "site" (project blog)`)
+}
+
+func TestLogLossOfTheReceiversOwnApps(t *testing.T) {
+	inside := func(s *logServer) {
+		yes := true
+		s.receivers = "[" + strings.Replace(logInsideJSON, `"enabled":false`, `"enabled":true`, 1) + "]"
+		s.routing.Receivers = []api.LogRoutingReceiver{{UUID: "r-2", Name: "inside", Enabled: &yes}}
+		s.routing.Rows[0] = routedRow("workspace", testWorkspace, "Acme", "", "on", "", "on")
+	}
+	endpoint := func(s *logServer) {
+		s.receivers = "[" + strings.NewReplacer("search.example.com:9200", "Search.example.com.:9200", `"platform"]`, `"platform","database"]`).Replace(logSearchJSON) + "]"
+	}
+	cases := []struct {
+		name  string
+		setup func(*logServer)
+		want  string
+	}{
+		{"nothing special", func(s *logServer) { endpoint(s) }, ""},
+		{"in the stack of the target app", func(s *logServer) { inside(s); s.stacks = map[string][]string{"st-0": {"a-2"}, "st-1": {"a-1", "a-3"}} }, "kept nowhere"},
+		{"in another stack", func(s *logServer) { inside(s); s.stacks = map[string][]string{"st-1": {"a-1", "a-4"}} }, ""},
+		{"stacks unreadable", func(s *logServer) { inside(s); s.stacksDown = true }, "Could not tell"},
+		{"one stack unreadable", func(s *logServer) { inside(s); s.stacks = map[string][]string{"broken": nil} }, "Could not tell"},
+		{"the endpoint is its platform address", func(s *logServer) {
+			endpoint(s)
+			s.apps = strings.Replace(s.apps, `"name":"web"`, `"name":"web","public_url":"https://search.example.com"`, 1)
+		}, "kept nowhere"},
+		{"the endpoint is its domain", func(s *logServer) { endpoint(s); s.domains = map[string]string{"a-1": "search.example.com"} }, "kept nowhere"},
+		{"the endpoint is under its wildcard domain", func(s *logServer) { endpoint(s); s.domains = map[string]string{"a-1": "*.example.com"} }, "kept nowhere"},
+		{"the endpoint is the domain of an app in its stack", func(s *logServer) {
+			endpoint(s)
+			s.domains = map[string]string{"a-3": "search.example.com"}
+			s.stacks = map[string][]string{"st-1": {"a-1", "a-3"}}
+		}, "kept nowhere"},
+		{"domains unreadable", func(s *logServer) { endpoint(s); s.domainsDown = true }, "Could not tell"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := setupLogs(t)
+			tc.setup(srv)
+			r := runLogCmd(t, storage("off", "--app", "web"), srv.URL, false, "")
+			if tc.want == "" {
+				wantOK(t, r)
+				return
+			}
+			wantFailure(t, r, exit.CodeUsage, "--yes")
+			wantText(t, r.stderr, tc.want, `app "web" (project shop)`)
+			srv.wantNoWrite(t)
+		})
+	}
+}
+
+func TestLogLossLeavesOutDatabasesWithTheirOwnAnswer(t *testing.T) {
+	database := func(srv *logServer, cells ...string) api.LogRoutingRow {
+		row := routedRow("addon", "ad-1", "pg", "p-1", cells...)
+		parent := "a-1"
+		row.ParentUUID = &parent
+		cell := row.Cells[api.LogStorageColumn]
+		cell.Set = nil
+		row.Cells[api.LogStorageColumn] = cell
+		srv.routing.Rows = append(srv.routing.Rows[:3:3], row)
+		return row
+	}
+	srv := setupLogs(t)
+	database(srv)
+	srv.routing.Rows[3] = freeRow(srv.routing.Rows[3])
+	wantOK(t, runLogCmd(t, storage("off", "--app", "web"), srv.URL, false, ""))
+
+	srv = setupLogs(t)
+	storageOff(srv)
+	srv.receivers = "[" + strings.Replace(logSearchJSON, `"platform"]`, `"platform","database"]`, 1) + "]"
+	database(srv, "", "on")
+	r := runLogCmd(t, receivers("off", "search", "--app", "web"), srv.URL, false, "")
+	wantFailure(t, r, exit.CodeUsage, "--yes")
+	wantText(t, r.stderr, `app "web" (project shop)`)
+	if strings.Contains(r.stderr, `"pg"`) || strings.Contains(r.stderr, "database lines") {
+		t.Errorf("the database is still sent:\n%s", r.stderr)
+	}
+}
+
+func TestLogLossLooksOnlyAtWhatChanges(t *testing.T) {
+	srv := setupLogs(t)
+	storageOff(srv)
+	srv.routing.Rows[6] = routedRow("app", "a-3", "site", "p-2")
+	srv.routing.Rows[2] = routedRow("app", "a-1", "web", "p-1", "on")
+	srv.stacksDown, srv.domainsDown = true, true
+	wantOK(t, runLogCmd(t, receivers("off", "search", "--app", "web"), srv.URL, false, ""))
+	for _, r := range srv.reqs {
+		if strings.Contains(r, "/stacks") || strings.Contains(r, "/domains") {
+			t.Errorf("request for an app that does not change: %s", r)
+		}
+	}
 }

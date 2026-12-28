@@ -181,16 +181,20 @@ type storageWatch struct {
 	client  *api.Client
 	appUUID string
 	checked time.Time
+	off     bool
 }
 
 func (w *storageWatch) QueryRange(ctx context.Context, opts loki.QueryOptions) ([]loki.Entry, error) {
+	if w.off {
+		return nil, errLogsNotStored
+	}
 	entries, err := w.Querier.QueryRange(ctx, opts)
 	if err != nil || time.Since(w.checked) < storageCheckInterval {
 		return entries, err
 	}
 	w.checked = time.Now()
-	if app, err := w.client.GetAppInWorkspace(ctx, w.appUUID, ""); err == nil && app.LogStorage == "off" && len(entries) == 0 {
-		return nil, errLogsNotStored
+	if app, err := w.client.GetAppInWorkspace(ctx, w.appUUID, ""); err == nil {
+		w.off = app.LogStorage == "off"
 	}
 	return entries, nil
 }

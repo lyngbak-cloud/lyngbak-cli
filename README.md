@@ -99,12 +99,12 @@ A linked repository always acts in its own workspace. A flag or variable naming 
 pass show search | lyngbak log-receivers create search --endpoint https://search.example.com:9200 \
   --index 'logs-{app}' --auth basic --credentials-file -    # username=... and password=... lines
 lyngbak log-receivers test search
-lyngbak log-receivers off search --project staging          # or --app, --service, or the whole workspace
+lyngbak log-receivers off search --project staging          # or --app, --service, or --all
 lyngbak log-storage off --app my-app                        # Lyngbak no longer keeps this app's new lines
 lyngbak log-receivers routing                               # where the logs of everything go
 ```
 
-The closest setting wins: the app or service, then its project, then the workspace; `inherit` clears one. A change after which some logs would be kept nowhere asks first and names the apps. Logs on the free tier are always stored and never sent. These commands need a personal sign-in or token, because a workspace API token cannot hold the permission.
+The closest setting wins: the app or service, then its project, then the workspace; `inherit` clears one. `on`, `off` and `inherit` need one of `--project`, `--app`, `--service` or `--all` (the whole workspace); a linked directory or `LYNGBAK_APP` does not choose it. `off --all`, and any change after which some logs would be kept nowhere, asks first and names the apps; `--yes` skips the question and prints them as a warning. Logs on the free tier are always stored and never sent. These commands need a personal sign-in or token, because a workspace API token cannot hold the permission.
 
 ## Safety
 

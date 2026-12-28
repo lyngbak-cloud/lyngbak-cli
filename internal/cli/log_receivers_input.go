@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -17,7 +18,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/api"
-	"github.com/lyngbak-cloud/lyngbak-cli/internal/envvar"
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/exit"
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/ui"
 )
@@ -207,7 +207,7 @@ func (d logDeps) applyLogFlags(ctx context.Context, cmd *cobra.Command, client *
 	set("mode", "mode", old.Mode, &in.mode, &settings.Mode)
 	set("pipeline", "pipeline", old.Pipeline, &in.pipeline, &settings.Pipeline)
 	set("json-field", "JSON field", old.JSONField, &in.jsonField, &settings.JSONField)
-	if in.parseJSON || in.noParseJSON {
+	if in.changed("parse-json") || in.noParseJSON {
 		if on := in.parseJSON; on != old.ParseJSON {
 			settings.ParseJSON = &on
 			note("parse JSON", onOff(old.ParseJSON), onOff(on))
@@ -289,9 +289,13 @@ func (d logDeps) logLogin(cmd *cobra.Command, auth, file, why string) (api.LogRe
 		return login, nil
 	}
 	if file != "" {
-		text, err := readInput("--credentials-file", file, cmd.InOrStdin(), d.interactive)
+		file = strings.TrimSpace(file)
+		text, err := readRawInput("--credentials-file", file, cmd.InOrStdin(), d.interactive)
 		if err != nil {
 			return nil, err
+		}
+		if info, err := os.Stat(file); file != "-" && err == nil && runtime.GOOS != "windows" && info.Mode().IsRegular() && info.Mode().Perm()&0o044 != 0 {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s can be read by others on this computer; restrict it with: chmod 600 %s\n", file, file)
 		}
 		if err := parseLogCredentials(text, fields, login); err != nil {
 			return nil, err
@@ -302,7 +306,7 @@ func (d logDeps) logLogin(cmd *cobra.Command, auth, file, why string) (api.LogRe
 		return login, nil
 	}
 	for _, field := range fields {
-		login[field] = api.Secret(envvar.Get(logCredentialEnv(field)))
+		login[field] = api.Secret(os.Getenv(logCredentialEnv(field)))
 	}
 	missing := missingLogFields(login, fields)
 	if len(missing) == 0 {
@@ -325,7 +329,7 @@ func (d logDeps) logLogin(cmd *cobra.Command, auth, file, why string) (api.LogRe
 		if err != nil {
 			return nil, err
 		}
-		if value == "" {
+		if strings.TrimSpace(value) == "" {
 			return nil, exit.New(exit.CodeCancelled, "no "+field+" given; nothing was changed")
 		}
 		login[field] = api.Secret(value)
@@ -338,7 +342,7 @@ func logCredentialEnv(field string) string { return logCredentialEnvPrefix + str
 func missingLogFields(login api.LogReceiverLogin, fields []string) []string {
 	var missing []string
 	for _, field := range fields {
-		if login[field] == "" {
+		if strings.TrimSpace(string(login[field])) == "" {
 			missing = append(missing, field)
 		}
 	}
@@ -360,6 +364,14 @@ func parseLogCredentials(text string, fields []string, login api.LogReceiverLogi
 	return nil
 }
 
+var hiddenLogInput = func(in io.Reader) (read func() ([]byte, error), ok bool) {
+	f, ok := in.(*os.File)
+	if !ok || !term.IsTerminal(int(f.Fd())) {
+		return nil, false
+	}
+	return func() ([]byte, error) { return term.ReadPassword(int(f.Fd())) }, true
+}
+
 func askLogCredential(field string, in io.Reader, errOut io.Writer) (string, error) {
 	label := map[string]string{
 		"username": "User name:", "password": "Password:", "api_key": "API key:", "access_key_id": "Access key ID:",
@@ -367,13 +379,13 @@ func askLogCredential(field string, in io.Reader, errOut io.Writer) (string, err
 	}[field]
 	fmt.Fprint(errOut, ui.Question(errOut, label)+" ")
 	hidden := field == "password" || field == "api_key" || field == "secret_access_key"
-	if f, ok := in.(*os.File); ok && hidden && term.IsTerminal(int(f.Fd())) {
-		b, err := term.ReadPassword(int(f.Fd()))
+	if read, ok := hiddenLogInput(in); ok && hidden {
+		b, err := read()
 		fmt.Fprintln(errOut)
 		if err != nil {
 			return "", exit.Wrap(exit.CodeGeneral, fmt.Errorf("read %s: %w", field, err))
 		}
-		return strings.TrimSpace(string(b)), nil
+		return string(b), nil
 	}
 	var line []byte
 	b := make([]byte, 1)
@@ -392,5 +404,5 @@ func askLogCredential(field string, in io.Reader, errOut io.Writer) (string, err
 			return "", exit.Wrap(exit.CodeGeneral, fmt.Errorf("read %s: %w", field, err))
 		}
 	}
-	return strings.TrimSpace(string(line)), nil
+	return strings.TrimSuffix(string(line), "\r"), nil
 }
