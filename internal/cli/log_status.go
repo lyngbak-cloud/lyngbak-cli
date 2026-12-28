@@ -121,7 +121,11 @@ func printLogDelivery(row func(k, v string), r api.LogReceiver) {
 		row("Last test", "-")
 		return
 	}
-	text := formatTimestamp(t.SentAt) + " " + logPlainText(t.State)
+	state := logPlainText(t.State)
+	if state == "not_tried" {
+		state = "not tried"
+	}
+	text := formatTimestamp(t.SentAt) + " " + state
 	if t.Outdated {
 		text += ", with earlier settings"
 	}
@@ -132,7 +136,11 @@ func printLogDelivery(row func(k, v string), r api.LogReceiver) {
 }
 
 func logTestRegion(r api.LogReceiverTestRegion) string {
-	text := logPlainText(r.Region) + ": " + logPlainText(r.State)
+	state := logPlainText(r.State)
+	if logTestNotTried(r) {
+		state = "not tried"
+	}
+	text := logPlainText(r.Region) + ": " + state
 	if reason := logErrorText(r.Error); reason != "" {
 		text += ": " + reason
 	}
@@ -227,6 +235,10 @@ func logTestPending(r api.LogReceiverTestRegion) bool {
 	return r.State == "pending" || r.State == "failed" && r.Error != nil && r.Error.Class == "no_answer"
 }
 
+func logTestNotTried(r api.LogReceiverTestRegion) bool {
+	return r.State == "not_tried" || r.State == "failed" && r.Error != nil && r.Error.Class == "too_soon"
+}
+
 func logTestUnanswered(t *api.LogReceiverTestResult) bool {
 	return t == nil || t.State == "pending" || len(t.Regions) == 0 || slices.ContainsFunc(t.Regions, logTestPending)
 }
@@ -241,7 +253,7 @@ func waitLogTest(ctx context.Context, delay time.Duration) error {
 }
 
 func printLogTest(out io.Writer, r api.LogReceiver, result *api.LogReceiverTestResult) error {
-	var failed, pending, other []string
+	var failed, pending, untried, other []string
 	if result != nil {
 		for _, region := range result.Regions {
 			name := logPlainText(region.Region)
@@ -250,6 +262,8 @@ func printLogTest(out io.Writer, r api.LogReceiver, result *api.LogReceiverTestR
 				fmt.Fprintf(out, "%s: no answer yet\n", name)
 				pending = append(pending, name)
 				continue
+			case logTestNotTried(region):
+				untried = append(untried, name)
 			case region.State == "failed":
 				failed = append(failed, name)
 			case region.State != "delivered":
@@ -271,6 +285,8 @@ func printLogTest(out io.Writer, r api.LogReceiver, result *api.LogReceiverTestR
 		return exit.New(exit.CodeGeneral, fmt.Sprintf("the test event for log receiver %s did not arrive%s", r.Name, in(failed)))
 	case logTestUnanswered(result):
 		return exit.New(exit.CodeNetwork, fmt.Sprintf("no answer came%s within %s; the test event may still arrive, see: lyngbak log-receivers get %s", in(pending), logTestWait, r.Name))
+	case len(untried) > 0:
+		return exit.New(exit.CodeNetwork, fmt.Sprintf("the test event for log receiver %s was not tried%s, because another test had just run; that says nothing about the receiver; test again: lyngbak log-receivers test %s", r.Name, in(untried), r.Name))
 	case len(other) > 0 || result.State != "delivered":
 		return exit.New(exit.CodeGeneral, fmt.Sprintf("the test event for log receiver %s is not reported as delivered%s", r.Name, in(other)))
 	}

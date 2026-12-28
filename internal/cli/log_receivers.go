@@ -588,9 +588,9 @@ func (d logDeps) newTestCmd() *cobra.Command {
 		Long: "Send one event, with the message \"Lyngbak test event\", the way real logs go:\n" +
 			"from each region the receiver is on in, with its stored credentials. Waits up to\n" +
 			"30 seconds and says for each region whether it arrived, and why not. Fails\n" +
-			"unless it arrived everywhere with the current settings: a change made a few\n" +
-			"seconds before may not be used yet, and then the test proves nothing. An older\n" +
-			"Lyngbak API does not say whether it arrived, and then it only sends.",
+			"unless it arrived everywhere with the current settings. A second test soon after\n" +
+			"another one is refused, with the seconds to wait. An older Lyngbak API does not\n" +
+			"say whether it arrived, and then it only sends.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.ExactArgs(1),
