@@ -6,6 +6,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -120,6 +121,11 @@ func runLogs(ctx context.Context, newClient clientFactory, git localgit.Git, new
 		return err
 	}
 
+	if app.LogStorage == "off" {
+		printLogsNotStored(errOut, app.Name)
+		return nil
+	}
+
 	q := newLoki(creds.AccessToken)
 	selector := loki.AppSelector(app.Name, process)
 
@@ -157,7 +163,40 @@ func runLogs(ctx context.Context, newClient clientFactory, git localgit.Git, new
 	}
 	lastTS, seen := watermark(entries, now)
 	base := loki.QueryOptions{Selector: selector, Limit: maxTail, AppName: app.Name, WorkspaceID: client.Workspace()}
-	return followLoop(fctx, q, base, defaultPollInterval, lastTS, seen, opts.timestamps, out)
+	watched := &storageWatch{Querier: q, client: client, appUUID: app.UUID, checked: now}
+	err = followLoop(fctx, watched, base, defaultPollInterval, lastTS, seen, opts.timestamps, out)
+	if errors.Is(err, errLogsNotStored) {
+		printLogsNotStored(errOut, app.Name)
+		return nil
+	}
+	return err
+}
+
+var errLogsNotStored = errors.New("logs are not stored")
+
+var storageCheckInterval = 30 * time.Second
+
+type storageWatch struct {
+	loki.Querier
+	client  *api.Client
+	appUUID string
+	checked time.Time
+}
+
+func (w *storageWatch) QueryRange(ctx context.Context, opts loki.QueryOptions) ([]loki.Entry, error) {
+	entries, err := w.Querier.QueryRange(ctx, opts)
+	if err != nil || time.Since(w.checked) < storageCheckInterval {
+		return entries, err
+	}
+	w.checked = time.Now()
+	if app, err := w.client.GetAppInWorkspace(ctx, w.appUUID, ""); err == nil && app.LogStorage == "off" && len(entries) == 0 {
+		return nil, errLogsNotStored
+	}
+	return entries, nil
+}
+
+func printLogsNotStored(errOut io.Writer, name string) {
+	fmt.Fprintf(errOut, "Logs of %q are not stored: Lyngbak log storage is off for it. See where they go with: lyngbak log-receivers routing\n", name)
 }
 
 // followLoop polls Loki forward from lastTS every interval, printing only

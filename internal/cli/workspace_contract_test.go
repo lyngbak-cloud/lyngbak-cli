@@ -87,6 +87,12 @@ func newContractServer(t *testing.T) *contractServer {
 		case r.Method == http.MethodPost && r.URL.Path == "/webhooks":
 			_, _ = w.Write([]byte(`{"uuid":"w-9","name":"new","url":"https://example.com/new","enabled":true,"event_filter":["deploy_ended"],` +
 				`"app_uuids":[],"include_review_apps":false,"secret":"` + testWebhookSecret + `"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/log_receivers":
+			_, _ = w.Write([]byte("[" + logSearchJSON + "]"))
+		case r.Method == http.MethodGet && r.URL.Path == "/log_routing":
+			_, _ = w.Write([]byte(`{"receivers":[],"rows":[{"level":"workspace","uuid":"` + testWorkspace + `","name":"Acme","cells":{}}],"pagination":{"total":1}}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/log_routing":
+			_, _ = w.Write([]byte(`{"cells":[]}`))
 		case r.URL.Path == "/users/me":
 			_, _ = w.Write([]byte(`{"email":"me@example.com"}`))
 		default:
@@ -203,6 +209,13 @@ func TestEveryWorkspaceScopedRequestCarriesTheWorkspace(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "hook.secret")
 			return runWebhooksCmd(t, []string{"create", "new", "--url", "https://example.com/new", "--events", "deploy_ended", "--secret-file", path}, url, false, "")
 		}},
+		{"log-receivers", func(t *testing.T, url string) appsResult { return runLogCmd(t, receivers(), url, false, "") }},
+		{"log-receivers off", func(t *testing.T, url string) appsResult {
+			return runLogCmd(t, receivers("off", "search", "--yes"), url, false, "")
+		}},
+		{"log-storage off", func(t *testing.T, url string) appsResult {
+			return runLogCmd(t, storage("off", "--app", "my-app", "--yes"), url, false, "")
+		}},
 		{"previews", func(t *testing.T, url string) appsResult {
 			return runPreviewsCmd(t, []string{"my-app"}, url, false, "")
 		}},
@@ -252,6 +265,9 @@ func TestEveryWorkspaceScopedRequestCarriesTheWorkspace(t *testing.T) {
 		"credentials registry add": "/container_registry_credentials",
 		"webhooks":                 "/webhooks",
 		"webhooks create":          "POST /webhooks",
+		"log-receivers":            "/log_receivers",
+		"log-receivers off":        "PUT /log_routing",
+		"log-storage off":          "PUT /log_routing",
 		"vpcs vpn devices add":     "GET /vpcs/v-1/vpn_users/d-9/config",
 		"vpcs create":              "/vpcs",
 		"vpcs attach":              "/vpcs/v-1/attachments",
