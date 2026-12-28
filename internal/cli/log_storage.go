@@ -277,7 +277,7 @@ func (d logDeps) setLogCell(cmd *cobra.Command, args []string, value string, f l
 	}
 	changed, err := client.UpdateLogRouting(ctx, []api.LogRoutingChange{{Level: scope.level, UUID: scope.uuid, Column: column, Value: value}})
 	if err != nil {
-		return maybeDone(logWriteError(err), "changed", "lyngbak log-receivers routing")
+		return maybeDone(logWriteError(err, "nothing was changed"), "changed", "lyngbak log-receivers routing")
 	}
 	already := ""
 	if len(changed) == 0 {
