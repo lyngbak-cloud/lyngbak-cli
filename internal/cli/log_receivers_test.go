@@ -6,6 +6,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -67,6 +68,9 @@ type logServer struct {
 	readBody    string
 	dropWrites  bool
 	dropFirst   bool
+	testAnswer  string
+	polls       []logPoll
+	polled      int
 }
 
 func routedRow(level, uuid, name, project string, cells ...string) api.LogRoutingRow {
@@ -164,6 +168,16 @@ func newLogServer(t *testing.T) *logServer {
 			_, _ = w.Write([]byte(s.readBody))
 		case r.Method == http.MethodGet && r.URL.Path == "/log_receivers":
 			_, _ = w.Write([]byte(s.receivers))
+		case r.Method == http.MethodGet && r.URL.Path == "/log_receivers/r-1" && len(s.polls) > 0:
+			poll := s.polls[min(s.polled, len(s.polls)-1)]
+			s.polled++
+			if poll.status != 0 {
+				w.Header().Set("Retry-After", poll.retryAfter)
+				w.WriteHeader(poll.status)
+				_, _ = w.Write([]byte(`{"error":"refused"}`))
+				return
+			}
+			_, _ = w.Write([]byte(withFields(logSearchJSON, poll.fields)))
 		case r.Method == http.MethodGet && r.URL.Path == "/log_receivers/r-1":
 			_, _ = w.Write([]byte(logSearchJSON))
 		case r.Method == http.MethodGet && r.URL.Path == "/log_receivers/r-2":
@@ -223,7 +237,7 @@ func newLogServer(t *testing.T) *logServer {
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/test"):
 			w.WriteHeader(http.StatusAccepted)
-			_, _ = w.Write([]byte(`{"regions":["eu-east-1","us-east-1"]}`))
+			_, _ = w.Write([]byte(cmp.Or(s.testAnswer, `{"regions":["eu-east-1","us-east-1"]}`)))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/retry"):
 			_, _ = w.Write([]byte(logSearchJSON))
 		default:
@@ -232,6 +246,16 @@ func newLogServer(t *testing.T) *logServer {
 		}
 	}))
 	return s
+}
+
+type logPoll struct {
+	fields     string
+	status     int
+	retryAfter string
+}
+
+func withFields(receiver, fields string) string {
+	return strings.TrimSuffix(receiver, "}") + "," + fields + "}"
 }
 
 func setupLogs(t *testing.T) *logServer {
@@ -667,7 +691,12 @@ func TestLogReceiversTestAndRetry(t *testing.T) {
 	srv := setupLogs(t)
 	r := runLogCmd(t, receivers("test", "search"), srv.URL, false, "")
 	wantOK(t, r)
-	wantText(t, r.stdout, "eu-east-1, us-east-1", "Lyngbak test event")
+	wantText(t, r.stdout, "eu-east-1, us-east-1", "Lyngbak test event", "does not report whether it arrived")
+	for _, req := range srv.reqs {
+		if strings.HasPrefix(req, "GET /log_receivers/r-1") {
+			t.Errorf("asks an old server for a result: %s", req)
+		}
+	}
 	srv.wantWrite(t, "POST /log_receivers/r-1/test", "")
 
 	srv = setupLogs(t)

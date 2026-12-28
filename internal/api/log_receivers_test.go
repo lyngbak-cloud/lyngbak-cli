@@ -62,10 +62,10 @@ func TestLogReceiverRequests(t *testing.T) {
 			return err
 		}, "PATCH", "/log_receivers/r-1", `{"enabled":false,"endpoint":null,"target_app_uuid":"a-1","target_port":9200,"settings":{"mode":"data_stream"}}`},
 		{"delete", 204, "", func(c *Client) error { return c.DeleteLogReceiver(ctx, "r-1") }, "DELETE", "/log_receivers/r-1", ""},
-		{"test", 202, `{"regions":["eu-east-1"]}`, func(c *Client) error {
-			regions, err := c.TestLogReceiver(ctx, "r-1")
-			if err == nil && (len(regions) != 1 || regions[0] != "eu-east-1") {
-				return fmt.Errorf("regions %v", regions)
+		{"test", 202, `{"regions":["eu-east-1"],"sent_at":"2026-12-28T10:00:05Z"}`, func(c *Client) error {
+			sent, err := c.TestLogReceiver(ctx, "r-1")
+			if err == nil && (len(sent.Regions) != 1 || sent.Regions[0] != "eu-east-1" || sent.SentAt != "2026-12-28T10:00:05Z") {
+				return fmt.Errorf("sent %v", sent)
 			}
 			return err
 		}, "POST", "/log_receivers/r-1/test", ""},
