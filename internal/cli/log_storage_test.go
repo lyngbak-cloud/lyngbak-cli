@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,10 +64,10 @@ func TestLogSwitches(t *testing.T) {
 	}{
 		{storage("on", "--all"), oneCell("workspace", testWorkspace, "log_storage", "on"), "Log storage is on for workspace"},
 		{storage("off", "--project", "SHOP", "--yes"), oneCell("project", "p-1", "log_storage", "off"), `Log storage is off for project "shop"`},
-		{storage("inherit", "--app", "web"), oneCell("app", "a-1", "log_storage", "inherit"), `App "web" now inherits log storage: on, from workspace`},
-		{storage("on", "--service", "db"), oneCell("service", "s-1", "log_storage", "on"), `service "postgres-service-abc"`},
+		{storage("inherit", "--app", "web"), oneCell("app", "a-1", "log_storage", "inherit"), `App "web" (project shop) now inherits log storage: on, from workspace`},
+		{storage("on", "--service", "db"), oneCell("service", "s-1", "log_storage", "on"), `service "postgres-service-abc" (project shop)`},
 		{receivers("off", "search", "--all", "--yes"), oneCell("workspace", testWorkspace, "r-1", "off"), "Log receiver search is off for workspace"},
-		{receivers("on", "inside", "--app", "web"), oneCell("app", "a-1", "r-2", "on"), `Log receiver inside is on for app "web"`},
+		{receivers("on", "inside", "--app", "web"), oneCell("app", "a-1", "r-2", "on"), `Log receiver inside is on for app "web" (project shop).`},
 		{receivers("inherit", "search", "--app", "site"), oneCell("app", "a-3", "r-1", "inherit"), "on, from workspace"},
 	}
 	for _, tc := range cases {
@@ -109,7 +110,7 @@ func TestLogSwitchRefusals(t *testing.T) {
 		{storage("off", "--project", " ", "--yes"), exit.CodeUsage, "--project"},
 		{storage("off", "--service", "", "--yes"), exit.CodeUsage, "--service"},
 		{storage("off", "--app", "nope"), exit.CodeNotFound, "nope"},
-		{storage("off", "--app", "twin"), exit.CodeUsage, "UUID"},
+		{storage("off", "--app", "twin"), exit.CodeUsage, "a-5 (project shop), a-6 (project blog)"},
 		{storage("off", "--service", "nope"), exit.CodeNotFound, "nope"},
 		{receivers("off", "nope", "--all"), exit.CodeNotFound, `log receiver "nope" not found`},
 	}
@@ -334,7 +335,7 @@ func TestLogSwitchesNeedAScope(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Chdir(dir)
-		wantFailure(t, runLogCmd(t, args, srv.URL, true, "y\n"), exit.CodeUsage, "--project", "--app", "--service", "--all")
+		wantFailure(t, runLogCmd(t, args, srv.URL, true, "y\n"), exit.CodeUsage, "--project", "--app", "--service")
 		if len(srv.reqs) != 0 {
 			t.Errorf("%v: requests = %v", args, srv.reqs)
 		}
@@ -453,5 +454,139 @@ func TestLogLossLooksOnlyAtWhatChanges(t *testing.T) {
 		if strings.Contains(r, "/stacks") || strings.Contains(r, "/domains") {
 			t.Errorf("request for an app that does not change: %s", r)
 		}
+	}
+}
+
+func TestLogSwitchesIgnoreTheChosenProject(t *testing.T) {
+	for name, choose := range map[string]func(*testing.T){
+		"environment": func(t *testing.T) { t.Setenv(envProjectName, "blog") },
+		"saved": func(t *testing.T) {
+			if err := saveDefaultProject(api.Project{UUID: "p-2", Name: "blog"}, testWorkspace); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := setupLogs(t)
+			choose(t)
+			r := runLogCmd(t, storage("off", "--app", "twin", "--yes"), srv.URL, false, "")
+			wantFailure(t, r, exit.CodeUsage, "a-5 (project shop), a-6 (project blog)")
+			srv.wantNoWrite(t)
+
+			r = runLogCmd(t, storage("off", "--app", "web", "--yes"), srv.URL, false, "")
+			wantOK(t, r)
+			srv.wantWrite(t, "PUT /log_routing", oneCell("app", "a-1", "log_storage", "off"))
+			wantText(t, r.stdout, `Log storage is off for app "web" (project shop).`)
+			wantText(t, r.stderr, `for app "web" (project shop) in workspace`)
+		})
+	}
+	srv := setupLogs(t)
+	wantOK(t, runLogCmd(t, storage("on", "--app", "A-6"), srv.URL, false, ""))
+	srv.wantWrite(t, "PUT /log_routing", oneCell("app", "a-6", "log_storage", "on"))
+}
+
+func TestLogSwitchesRefuseAServiceNameThatMatchesTwice(t *testing.T) {
+	for _, services := range []string{
+		`[{"uuid":"s-1","name":"db","service_type":"postgres","project_id":"p-1"},{"uuid":"s-2","name":"db","service_type":"postgres","project_id":"p-2"}]`,
+		`[{"uuid":"s-1","name":"x","label":"DB","service_type":"postgres","project_id":"p-1"},{"uuid":"s-2","name":"y","label":"db","service_type":"postgres","project_id":"p-2"}]`,
+	} {
+		srv := setupLogs(t)
+		srv.services = services
+		wantFailure(t, runLogCmd(t, storage("on", "--service", "db"), srv.URL, false, ""), exit.CodeUsage, "s-1 (project shop), s-2 (project blog)")
+		srv.wantNoWrite(t)
+		wantOK(t, runLogCmd(t, storage("on", "--service", "s-2"), srv.URL, false, ""))
+	}
+}
+
+func manyApps(srv *logServer, n int) {
+	apps := make([]string, n)
+	srv.receivers = "[" + strings.Replace(logSearchJSON, `"platform"]`, `"platform","database"]`, 1) + "]"
+	srv.routing.Rows = srv.routing.Rows[:2:2]
+	for i := range apps {
+		uuid := fmt.Sprintf("m-%d", i)
+		apps[i] = `{"uuid":"` + uuid + `","name":"app-` + uuid + `","project_id":"p-1"}`
+		srv.routing.Rows = append(srv.routing.Rows, routedRow("app", uuid, "app-"+uuid, "p-1"))
+	}
+	srv.apps = "[" + strings.Join(apps, ",") + "]"
+}
+
+func TestLogLossReadsOnlySoMuch(t *testing.T) {
+	srv := setupLogs(t)
+	manyApps(srv, logReadLimit)
+	r := runLogCmd(t, storage("off", "--project", "shop"), srv.URL, false, "")
+	wantFailure(t, r, exit.CodeUsage, "--yes")
+	wantText(t, r.stderr, "Could not tell", fmt.Sprintf(`"app-m-%d"`, logReadLimit-1), fmt.Sprintf("stops after %d requests", logReadLimit))
+	if strings.Contains(r.stderr, `"app-m-0"`) {
+		t.Errorf("the apps it did read are unsure:\n%s", r.stderr)
+	}
+	if srv.extraReads > logReadLimit || srv.extraReads < logReadLimit/2 {
+		t.Errorf("%d extra requests, limit %d", srv.extraReads, logReadLimit)
+	}
+
+	srv = setupLogs(t)
+	manyApps(srv, 10)
+	srv.limitAfter = 4
+	r = runLogCmd(t, storage("off", "--project", "shop", "--yes"), srv.URL, false, "")
+	wantOK(t, r)
+	wantText(t, r.stderr, "Could not tell", `"app-m-9"`, "Too many requests")
+	if srv.extraReads != 5 || strings.Count(r.stderr, "Too many requests") != 1 {
+		t.Errorf("%d extra requests, want 5:\n%s", srv.extraReads, r.stderr)
+	}
+
+	srv = setupLogs(t)
+	manyApps(srv, 2)
+	srv.stacks = map[string][]string{}
+	for i := range logReadLimit {
+		srv.stacks[fmt.Sprintf("st-%d", i)] = []string{"m-0", "m-1"}
+	}
+	r = runLogCmd(t, storage("off", "--project", "shop"), srv.URL, false, "")
+	wantFailure(t, r, exit.CodeUsage, "--yes")
+	if srv.extraReads > logReadLimit {
+		t.Errorf("%d extra requests, limit %d", srv.extraReads, logReadLimit)
+	}
+}
+
+func TestLogChangeOverTheRateLimit(t *testing.T) {
+	commands := [][]string{storage("on", "--all"), receivers("off", "search", "--project", "shop"), receivers("update", "search", "--name", "x"), receivers("delete", "search", "--yes"),
+		receivers("create", "x", "--endpoint", "https://es.example.com", "--index", "i")}
+	for _, args := range commands {
+		for header, want := range map[string]string{"130": "try again in 2m10s", "": "try again in a few minutes"} {
+			srv := setupLogs(t)
+			srv.status, srv.errBody, srv.retryAfter = 429, `{"error":"Too many requests"}`, header
+			wantFailure(t, runLogCmd(t, args, srv.URL, false, ""), exit.CodeNetwork, "Too many requests", "nothing was changed", want)
+		}
+	}
+}
+
+func TestLogInheritDoesNotOfferAll(t *testing.T) {
+	for _, args := range [][]string{storage("inherit"), receivers("inherit", "search")} {
+		srv := setupLogs(t)
+		r := runLogCmd(t, args, srv.URL, false, "")
+		wantFailure(t, r, exit.CodeUsage, "--project", "--app", "--service")
+		if strings.Contains(r.err.Error(), "--all") {
+			t.Errorf("err = %v", r.err)
+		}
+		r = runLogCmd(t, append(args, "--help"), srv.URL, false, "")
+		wantOK(t, r)
+		if strings.Contains(r.stdout, "--all") {
+			t.Errorf("help offers --all:\n%s", r.stdout)
+		}
+	}
+	wantText(t, runLogCmd(t, storage("off", "--help"), "", false, "").stdout, "| --all)", "Set it for the whole workspace")
+}
+
+func TestLogLossUsesTheStacksItCouldRead(t *testing.T) {
+	srv := setupLogs(t)
+	yes := true
+	srv.receivers = "[" + strings.Replace(logInsideJSON, `"enabled":false`, `"enabled":true`, 1) + "]"
+	srv.routing.Receivers = []api.LogRoutingReceiver{{UUID: "r-2", Name: "inside", Enabled: &yes}}
+	srv.routing.Rows[0] = routedRow("workspace", testWorkspace, "Acme", "", "on", "", "on")
+	srv.stacks = map[string][]string{"st-1": {"a-1", "a-4"}, "st-2": {"a-1", "a-4"}}
+	srv.limitAfter = 2
+	r := runLogCmd(t, storage("off", "--app", "web"), srv.URL, false, "")
+	wantFailure(t, r, exit.CodeUsage, "--yes")
+	wantText(t, r.stderr, "Too many requests")
+	if strings.Contains(r.stderr, "Could not tell whether") {
+		t.Errorf("the stack of web was read:\n%s", r.stderr)
 	}
 }
