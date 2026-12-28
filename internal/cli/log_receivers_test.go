@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -762,6 +763,9 @@ func TestLogCredentialsKeepTheirSpaces(t *testing.T) {
 }
 
 func TestLogCredentialsFileOpenToOthers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are not enforced on windows")
+	}
 	for mode, warned := range map[os.FileMode]bool{0o600: false, 0o640: true, 0o604: true} {
 		srv := setupLogs(t)
 		file := filepath.Join(t.TempDir(), "creds")
