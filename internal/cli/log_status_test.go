@@ -5,12 +5,12 @@
 package cli
 
 import (
-	"context"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/lyngbak-cloud/lyngbak-cli/internal/api"
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/exit"
 )
 
@@ -51,16 +51,21 @@ func TestLogTestWaitsForItsResult(t *testing.T) {
 		not    string
 	}{
 		{"arrived", []logPoll{testResult(at, "delivered", eu, us)}, 1, 0, []string{"eu-east-1: delivered", "us-east-1: delivered", "arrived"}, nil, ""},
-		{"first an older result", []logPoll{noTest, testResult("2026-12-28T10:00:04.999Z", "failed", refused), testResult(at, "delivered", eu)}, 3, 0, []string{"eu-east-1: delivered"}, nil, "401"},
+		{"first an older result", []logPoll{noTest, testResult("2026-12-28T10:00:04.999Z", "failed", refused), testResult(at, "delivered", eu, us)}, 3, 0, []string{"eu-east-1: delivered"}, nil, "401"},
 		{"one region failed", []logPoll{testResult(at, "failed", eu, refused)}, 1, exit.CodeGeneral, []string{"eu-east-1: delivered", "us-east-1: failed: auth, HTTP 401: bad [2Jlogin"}, []string{"did not arrive", "us-east-1"}, "\x1b"},
 		{"one failed, one still waiting", []logPoll{testResult(at, "failed", refused, `{"region":"eu-east-1","state":"pending"}`), testResult(at, "failed", eu, refused)}, 2, exit.CodeGeneral, []string{"eu-east-1: delivered"}, []string{"us-east-1"}, "pending"},
-		{"the region does not answer", []logPoll{testResult(at, "failed", eu, silent)}, 1, exit.CodeGeneral, []string{"us-east-1: failed: no_answer: The region did not answer."}, []string{"us-east-1"}, "HTTP"},
-		{"no answer in time", []logPoll{testResult(at, "pending", eu, pending)}, 3, exit.CodeNetwork, []string{"eu-east-1: delivered", "us-east-1: pending"}, []string{"no answer", "us-east-1", "may still arrive", "lyngbak log-receivers get search"}, ""},
+		{"the region does not answer", []logPoll{testResult(at, "failed", eu, silent)}, 3, exit.CodeNetwork, []string{"eu-east-1: delivered", "us-east-1: no answer yet"}, []string{"no answer came in us-east-1", "may still arrive"}, "did not arrive"},
+		{"the region answers late", []logPoll{testResult(at, "failed", eu, silent), testResult(at, "delivered", eu, us)}, 2, 0, []string{"us-east-1: delivered", "arrived."}, nil, "no answer"},
+		{"one failed, one does not answer", []logPoll{testResult(at, "failed", strings.Replace(refused, "us-", "eu-", 1), silent)}, 3, exit.CodeGeneral, []string{"us-east-1: no answer yet"}, []string{"did not arrive in eu-east-1"}, ""},
+		{"a region is missing", []logPoll{testResult(at, "delivered", eu)}, 3, exit.CodeNetwork, []string{"eu-east-1: delivered", "us-east-1: no answer yet"}, []string{"no answer came in us-east-1"}, "arrived."},
+		{"a missing region comes later", []logPoll{testResult(at, "delivered", eu), testResult(at, "delivered", eu, us)}, 2, 0, []string{"us-east-1: delivered"}, nil, "no answer"},
+		{"a result without regions", []logPoll{testResult(at, "delivered")}, 3, exit.CodeNetwork, nil, []string{"no answer came in eu-east-1, us-east-1"}, "arrived."},
+		{"no answer in time", []logPoll{testResult(at, "pending", eu, pending)}, 3, exit.CodeNetwork, []string{"eu-east-1: delivered", "us-east-1: no answer yet"}, []string{"no answer", "us-east-1", "may still arrive", "lyngbak log-receivers get search"}, ""},
 		{"never a result", []logPoll{noTest}, 3, exit.CodeNetwork, nil, []string{"no answer", "may still arrive"}, "arrived."},
 		{"another test took its place", []logPoll{testResult("2026-12-28T10:00:06.000Z", "delivered", eu)}, 1, exit.CodeNetwork, nil, []string{"another test"}, "eu-east-1: delivered"},
-		{"a state of a newer server", []logPoll{testResult(at, "skipped", `{"region":"eu-east-1","state":"skipped"}`)}, 1, exit.CodeGeneral, []string{"eu-east-1: skipped"}, []string{"eu-east-1"}, "arrived."},
-		{"a passing failure", []logPoll{{status: 503}, testResult(at, "delivered", eu)}, 2, 0, []string{"eu-east-1: delivered"}, nil, ""},
-		{"rate limited for a moment", []logPoll{{status: 429, retryAfter: "0"}, testResult(at, "delivered", eu)}, 2, 0, []string{"eu-east-1: delivered"}, nil, ""},
+		{"a state of a newer server", []logPoll{testResult(at, "skipped", `{"region":"eu-east-1","state":"skipped"}`, us)}, 1, exit.CodeGeneral, []string{"eu-east-1: skipped"}, []string{"eu-east-1"}, "arrived."},
+		{"a passing failure", []logPoll{{status: 503}, testResult(at, "delivered", eu, us)}, 2, 0, []string{"eu-east-1: delivered"}, nil, ""},
+		{"rate limited for a moment", []logPoll{{status: 429, retryAfter: "0"}, testResult(at, "delivered", eu, us)}, 2, 0, []string{"eu-east-1: delivered"}, nil, ""},
 		{"rate limited for longer", []logPoll{{status: 429, retryAfter: "130"}}, 1, exit.CodeNetwork, nil, []string{"was sent", "2m10s", "lyngbak log-receivers get search"}, ""},
 		{"never readable", []logPoll{{status: 503}}, 3, exit.CodeNetwork, nil, []string{"was sent", "could not be read", "lyngbak log-receivers get search"}, ""},
 		{"no longer allowed", []logPoll{{status: 403}}, 1, exit.CodePermissionDenied, nil, []string{"was sent"}, ""},
@@ -90,14 +95,54 @@ func TestLogTestWaitsForItsResult(t *testing.T) {
 }
 
 func TestLogTestOutdated(t *testing.T) {
+	for _, tc := range []struct{ state, region, not string }{
+		{"delivered", `{"region":"eu-east-1","state":"delivered"}`, "arrived"},
+		{"failed", `{"region":"eu-east-1","state":"failed","error":{"class":"auth","status":401,"message":"denied"}}`, "did not arrive"},
+		{"pending", `{"region":"eu-east-1","state":"delivered"},{"region":"us-east-1","state":"pending"}`, "arrive"},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			fastLogTest(t)
+			srv := setupLogs(t)
+			poll := testResult("2026-12-28T10:00:05Z", tc.state, tc.region)
+			poll.fields = strings.Replace(poll.fields, `"outdated":false`, `"outdated":true`, 1)
+			srv.testAnswer, srv.polls = logTestSent, []logPoll{poll}
+			r := runLogCmd(t, receivers("test", "search"), srv.URL, false, "")
+			wantFailure(t, r, exit.CodeNetwork, "earlier settings", "test again", "lyngbak log-receivers test search")
+			wantText(t, r.stdout, "eu-east-1: ")
+			if strings.Contains(r.stdout+r.err.Error(), tc.not) {
+				t.Errorf("claims a result:\n%s%v", r.stdout, r.err)
+			}
+			if srv.polled != 1 {
+				t.Errorf("asked %d times for a result that proves nothing", srv.polled)
+			}
+		})
+	}
+}
+
+func TestLogTestWithoutAnyRegion(t *testing.T) {
 	fastLogTest(t)
 	srv := setupLogs(t)
-	poll := testResult("2026-12-28T10:00:05Z", "delivered", `{"region":"eu-east-1","state":"delivered"}`)
-	poll.fields = strings.Replace(poll.fields, `"outdated":false`, `"outdated":true`, 1)
-	srv.testAnswer, srv.polls = logTestSent, []logPoll{poll}
+	srv.testAnswer = `{"regions":[],"sent_at":"2026-12-28T10:00:05Z"}`
+	srv.polls = []logPoll{testResult("2026-12-28T10:00:05Z", "delivered")}
 	r := runLogCmd(t, receivers("test", "search"), srv.URL, false, "")
-	wantOK(t, r)
-	wantText(t, r.stderr, "changed after", "test again")
+	wantFailure(t, r, exit.CodeNetwork, "no answer came within")
+	if strings.Contains(r.stdout, "arrived") || srv.polled != 3 {
+		t.Errorf("asked %d times:\n%s", srv.polled, r.stdout)
+	}
+}
+
+func TestLogTestCleansRegionCodes(t *testing.T) {
+	for _, sentAt := range []string{"", `,"sent_at":"2026-12-28T10:00:05Z"`} {
+		fastLogTest(t)
+		srv := setupLogs(t)
+		srv.testAnswer, srv.polls = `{"regions":["eu\u001b[31m","us\u202e"]`+sentAt+`}`, []logPoll{{fields: `"test":null`}}
+		r := runLogCmd(t, receivers("test", "search"), srv.URL, false, "")
+		all := r.stdout + r.stderr + errText(r.err)
+		wantText(t, all, "eu [31m, us")
+		if strings.ContainsAny(all, "\x1b\u202e") {
+			t.Errorf("prints control characters: %q", all)
+		}
+	}
 }
 
 func TestLogTestStopsAfterItsTime(t *testing.T) {
@@ -118,7 +163,7 @@ func TestLogTestStopsAfterItsTime(t *testing.T) {
 func TestLogTestWaitsAsLongAsTold(t *testing.T) {
 	fastLogTest(t)
 	srv := setupLogs(t)
-	srv.testAnswer, srv.polls = logTestSent, []logPoll{{status: 429, retryAfter: "1"}, testResult("2026-12-28T10:00:05Z", "delivered", `{"region":"eu-east-1","state":"delivered"}`)}
+	srv.testAnswer, srv.polls = logTestSent, []logPoll{{status: 429, retryAfter: "1"}, testResult("2026-12-28T10:00:05Z", "delivered", `{"region":"eu-east-1","state":"delivered"},{"region":"us-east-1","state":"delivered"}`)}
 	start := time.Now()
 	wantOK(t, runLogCmd(t, receivers("test", "search"), srv.URL, false, ""))
 	if waited := time.Since(start); waited < time.Second {
@@ -127,14 +172,23 @@ func TestLogTestWaitsAsLongAsTold(t *testing.T) {
 }
 
 func TestLogTestCanBeInterrupted(t *testing.T) {
-	fastLogTest(t)
-	logTestDelays = []time.Duration{time.Hour}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := awaitLogTest(ctx, api.NewClient("tok"), api.LogReceiver{UUID: "r-1", Name: "search"}, time.Now())
-	if err == nil || exitCodeOf(err) != exit.CodeCancelled {
-		t.Errorf("err = %v", err)
+	if runtime.GOOS == "windows" {
+		t.Skip("a process cannot send itself an interrupt")
 	}
+	fastLogTest(t)
+	logTestDelays = []time.Duration{time.Millisecond, time.Hour}
+	srv := setupLogs(t)
+	srv.testAnswer, srv.polls = logTestSent, []logPoll{{fields: `"test":null`}}
+	srv.onPoll = func() {
+		self, err := os.FindProcess(os.Getpid())
+		if err == nil {
+			err = self.Signal(os.Interrupt)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	wantFailure(t, runLogCmd(t, receivers("test", "search"), srv.URL, false, ""), exit.CodeCancelled, "stopped waiting", "was sent", "lyngbak log-receivers get search")
 }
 
 func TestLogReceiversGetShowsDelivery(t *testing.T) {
@@ -145,7 +199,7 @@ func TestLogReceiversGetShowsDelivery(t *testing.T) {
 	wantOK(t, r)
 	wantText(t, r.stdout, "failing since "+formatTimestamp("2026-12-28T09:00:00Z"), "Last delivery:  "+formatTimestamp("2026-12-28T08:59:00Z"),
 		"auth, HTTP 401: no [31mentry [0m State: delivering 2J", "3.0Mi", formatTimestamp("2026-12-29T09:00:00Z"),
-		"1200 delivered, 3 refused, 4 expired, 5 over the limit", "eu-east-1: failing", "auth, HTTP 401: denied", "us-east-1: delivering", "dns: not found", "changed after")
+		"1200 delivered, 3 refused, 4 expired, 5 over the limit", "eu-east-1: failing", "auth, HTTP 401: denied", "us-east-1: delivering", "dns: not found", "with earlier settings")
 	for _, bad := range []string{"\x1b", "\u009b", "\u202e", "\nState: delivering"} {
 		if strings.Contains(r.stdout, bad) {
 			t.Errorf("prints %q:\n%s", bad, r.stdout)
