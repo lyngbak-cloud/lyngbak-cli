@@ -69,11 +69,13 @@ type addonsServer struct {
 	status int               // status for writes (0 = success)
 	sizes  string            // GET /workspace/pay_per_use/sizes
 	query  string            // the last logs request's query
+	logs   string
 }
 
 func newAddonsServer(t *testing.T) *addonsServer {
 	t.Helper()
 	s := &addonsServer{
+		logs: dbLogsJSON,
 		addons: map[string]string{
 			"u-1": "[" + addonPostgresListJSON + "," + addonValkeyListJSON + "," + addonStorageListJSON + "]",
 			"u-2": "[" + strings.ReplaceAll(addonPostgresListJSON, `"instances":1`, `"instances":3`) + "]",
@@ -106,7 +108,7 @@ func newAddonsServer(t *testing.T) *addonsServer {
 				s.mu.Lock()
 				s.query = r.URL.RawQuery
 				s.mu.Unlock()
-				_, _ = w.Write([]byte(dbLogsJSON))
+				_, _ = w.Write([]byte(s.logs))
 				return
 			}
 			if r.Method == http.MethodGet && len(parts) == 5 && parts[4] == "backups" {

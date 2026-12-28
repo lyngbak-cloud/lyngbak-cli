@@ -263,6 +263,13 @@ func jsonAuditCases() map[string]auditRun {
 			return runBillingCmd(t, args, srv.URL, false, "")
 		}
 	}
+	logs := func(args ...string) auditRun {
+		return func(t *testing.T) appsResult {
+			srv := setupLogs(t)
+			jsonMode(t)
+			return runLogCmd(t, receivers(args...), srv.URL, false, "")
+		}
+	}
 	const stackDep = "0194bbbb-2222-7000-8000-000000000002"
 
 	return map[string]auditRun{
@@ -380,6 +387,11 @@ func jsonAuditCases() map[string]auditRun {
 		},
 		"lyngbak webhooks deliveries":      webhooks("deliveries", "deploys"),
 		"lyngbak webhooks deliveries list": webhooks("deliveries", "list", "deploys"),
+
+		"lyngbak log-receivers":         logs(),
+		"lyngbak log-receivers list":    logs("list"),
+		"lyngbak log-receivers get":     logs("get", "search"),
+		"lyngbak log-receivers routing": logs("routing"),
 
 		"lyngbak credentials":               credentials(),
 		"lyngbak credentials registry":      credentials("registry"),

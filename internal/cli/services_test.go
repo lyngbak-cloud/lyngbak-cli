@@ -108,11 +108,13 @@ type servicesServer struct {
 	list   string
 	show   map[string]string
 	query  string // the last logs request's query
+	logs   string
 }
 
 func newServicesServer(t *testing.T) *servicesServer {
 	t.Helper()
 	s := &servicesServer{
+		logs: dbLogsJSON,
 		list: "[" + svcPostgresListJSON + "," + svcReplicaListJSON + "," + svcStorageListJSON + "," + svcValkeyListJSON + "]",
 		show: map[string]string{"sv-1": svcPostgresShowJSON, "sv-2": svcReplicaShowJSON, "sv-3": svcStorageShowJSON, "sv-4": svcValkeyShowJSON},
 	}
@@ -141,7 +143,7 @@ func newServicesServer(t *testing.T) *servicesServer {
 			s.mu.Lock()
 			s.query = r.URL.RawQuery
 			s.mu.Unlock()
-			_, _ = w.Write([]byte(dbLogsJSON))
+			_, _ = w.Write([]byte(s.logs))
 		case parts[0] == "services" && r.Method == http.MethodGet && len(parts) == 3 && parts[2] == "backups":
 			_, _ = w.Write([]byte(addonBackupsJSON))
 		case parts[0] == "services" && r.Method == http.MethodPost && len(parts) == 1:
@@ -778,5 +780,32 @@ func TestServicesLogs(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("logs not requested: %v", srv.requests())
+	}
+}
+
+func TestDatabaseLogsNotStored(t *testing.T) {
+	const off = `{"log_storage":"off","logs":[]}`
+	services := setupServices(t)
+	services.logs = off
+	addons := setupAddons(t)
+	addons.logs = off
+	for name, run := range map[string]func() appsResult{
+		"postgres-service-abc": func() appsResult {
+			return runServicesCmd(t, []string{"logs", "postgres-service-abc"}, services.URL, false, "")
+		},
+		"postgres-abc": func() appsResult {
+			return runAddonsCmd(t, []string{"logs", "postgres-abc", "my-app"}, addons.URL, false, "")
+		},
+	} {
+		t.Setenv(envOutput, "")
+		r := run()
+		if r.err != nil || r.stdout != "" || !strings.Contains(r.stderr, `Logs of "`+name+`" are not stored`) || strings.Contains(r.stderr, "No logs for") {
+			t.Errorf("err = %v stdout = %q stderr = %q", r.err, r.stdout, r.stderr)
+		}
+		jsonMode(t)
+		r = run()
+		if r.err != nil || strings.TrimSpace(r.stdout) != "[]" || !strings.Contains(r.stderr, "are not stored") {
+			t.Errorf("json: err = %v stdout = %q stderr = %q", r.err, r.stdout, r.stderr)
+		}
 	}
 }

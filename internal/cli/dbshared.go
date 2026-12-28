@@ -45,7 +45,7 @@ type dbOps interface {
 	CreateReplica(ctx context.Context, id string, req api.CreateReplicaRequest) (*api.Addon, error)
 	Promote(ctx context.Context, id string) (string, error)
 	PromoteExternal(ctx context.Context, id string) (string, error)
-	Logs(ctx context.Context, id string, limit int, before time.Time) ([]api.LogLine, error)
+	Logs(ctx context.Context, id string, limit int, before time.Time) (*api.StoredLogs, error)
 }
 
 // addonOps are dbOps on the add-ons of one app.
@@ -98,7 +98,7 @@ func (o addonOps) PromoteExternal(ctx context.Context, id string) (string, error
 	return o.client.PromoteAddonExternal(ctx, o.appUUID, id)
 }
 
-func (o addonOps) Logs(ctx context.Context, id string, limit int, before time.Time) ([]api.LogLine, error) {
+func (o addonOps) Logs(ctx context.Context, id string, limit int, before time.Time) (*api.StoredLogs, error) {
 	return o.client.AddonLogs(ctx, o.appUUID, id, limit, before)
 }
 
@@ -1714,12 +1714,19 @@ func (s *dbSpec) newDBLogsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			lines, err := t.ops.Logs(t.ctx, t.item.UUID, tail, at)
+			stored, err := t.ops.Logs(t.ctx, t.item.UUID, tail, at)
 			if err != nil {
 				return err
 			}
+			lines := stored.Lines
+			if stored.StorageOff {
+				printLogsNotStored(cmd.ErrOrStderr(), t.item.Name)
+			}
 			if jsonOutput(cmd) {
 				return printJSON(cmd, lines)
+			}
+			if stored.StorageOff {
+				return nil
 			}
 			if len(lines) == 0 {
 				fmt.Fprintf(cmd.ErrOrStderr(), "No logs for %q in that window, or the log store could not be reached.\n", t.item.Name)

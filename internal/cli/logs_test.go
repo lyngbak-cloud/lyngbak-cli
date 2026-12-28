@@ -120,6 +120,58 @@ func TestLogsOneShotRendersLines(t *testing.T) {
 	}
 }
 
+const offAppsJSON = `[{"uuid":"u-1","name":"my-app","state":"running","log_storage":"off","region":{"id":1,"code":"eu-east-1"}}]`
+
+func TestLogsSayWhenTheyAreNotStored(t *testing.T) {
+	for _, args := range [][]string{{"my-app"}, {"my-app", "--follow"}} {
+		withTempHome(t)
+		stashCreds(t, "lyngbak_live_OK")
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(offAppsJSON))
+		}))
+		lk := &fakeLoki{batches: [][]loki.Entry{{entry(100, "web", "tgwdl", "old")}}}
+		r := runLogsCmd(t, args, srv.URL, newFakeGit(), lk)
+		srv.Close()
+		if r.err != nil || r.stdout != "" || !strings.Contains(r.stderr, `Logs of "my-app" are not stored`) {
+			t.Errorf("%v: err = %v stdout = %q stderr = %q", args, r.err, r.stdout, r.stderr)
+		}
+	}
+}
+
+func TestLogsFollowEndsWhenStorageIsTurnedOff(t *testing.T) {
+	storageCheckInterval = 0
+	t.Cleanup(func() { storageCheckInterval = 30 * time.Second })
+	var asked int
+	state := "on"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		if r.URL.Path != "/apps/u-1" {
+			t.Errorf("request to %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"uuid":"u-1","name":"my-app","log_storage":"` + state + `"}`))
+		state = "off"
+	}))
+	defer srv.Close()
+	lk := &fakeLoki{batches: [][]loki.Entry{{entry(100, "web", "x", "a")}, {}}}
+	watch := &storageWatch{Querier: lk, client: api.NewClient("tok", api.WithBaseURL(srv.URL)), appUUID: "u-1"}
+	var out bytes.Buffer
+	err := followLoop(context.Background(), watch, loki.QueryOptions{AppName: "my-app"}, time.Millisecond, time.Time{}, map[string]bool{}, false, &out)
+	if !errors.Is(err, errLogsNotStored) || out.String() != "web.x: a\n" || asked != 2 {
+		t.Errorf("err = %v out = %q asked = %d", err, out.String(), asked)
+	}
+
+	storageCheckInterval = time.Hour
+	watch.checked, asked = time.Now(), 0
+	if _, err := watch.QueryRange(context.Background(), loki.QueryOptions{}); err != nil || asked != 0 {
+		t.Errorf("asked %d times within the interval, err = %v", asked, err)
+	}
+	storageCheckInterval, watch.checked = 0, time.Time{}
+	srv.Close()
+	if _, err := watch.QueryRange(context.Background(), loki.QueryOptions{}); err != nil {
+		t.Errorf("a failed check ended the live view: %v", err)
+	}
+}
+
 func TestLogsTimestampsFlag(t *testing.T) {
 	withTempHome(t)
 	stashCreds(t, "lyngbak_live_OK")
@@ -311,5 +363,24 @@ func TestParseSince(t *testing.T) {
 	}
 	if _, err := parseSince("nonsense", now); err == nil {
 		t.Errorf("expected error on bad since")
+	}
+}
+
+func TestLogsFollowSaysWhenStorageIsTurnedOff(t *testing.T) {
+	withTempHome(t)
+	stashCreds(t, "lyngbak_live_OK")
+	storageCheckInterval = 0
+	t.Cleanup(func() { storageCheckInterval = 30 * time.Second })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/apps/u-1" {
+			_, _ = w.Write([]byte(`{"uuid":"u-1","name":"my-app","log_storage":"off"}`))
+			return
+		}
+		_, _ = w.Write([]byte(strings.Replace(offAppsJSON, `"off"`, `"on"`, 1)))
+	}))
+	defer srv.Close()
+	r := runLogsCmd(t, []string{"my-app", "--follow"}, srv.URL, newFakeGit(), &fakeLoki{batches: [][]loki.Entry{{entry(100, "web", "x", "a")}, {}}})
+	if r.err != nil || !strings.Contains(r.stderr, `Logs of "my-app" are not stored`) {
+		t.Errorf("err = %v stderr = %q", r.err, r.stderr)
 	}
 }

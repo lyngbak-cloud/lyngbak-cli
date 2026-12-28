@@ -73,6 +73,7 @@ To use a token you already have, run `lyngbak login --paste`, or pipe it in (`pa
 | App resources | `addons` (databases, caches, storage, logs, backups, replicas), `cronjobs` |
 | Workspace resources | `computes`, `services`, `buckets`, `static`, `stacks` |
 | Networking | `vpcs` (subnets, attachments, `vpn` gateways, devices, routes and site connections) |
+| Logs | `log-receivers` (list, get, create, update, delete, test, retry, on, off, inherit, routing), `log-storage` (on, off, inherit) |
 | Admin | `webhooks`, `credentials` (registry, git), `billing` (usage, credits, limits, spend limit, your orders, your budget), `approvals` (purchases waiting for a billing holder) |
 | Shell | `completion`, `version` |
 
@@ -90,6 +91,21 @@ Commands act in one workspace and, where relevant, one project and app. Each is 
 
 A linked repository always acts in its own workspace. A flag or variable naming a different workspace than the link is refused rather than mixed.
 
+## Logs
+
+`lyngbak logs` reads the logs Lyngbak stores. A log receiver sends them to your own OpenSearch or Elasticsearch as well, or instead:
+
+```sh
+pass show search | lyngbak log-receivers create search --endpoint https://search.example.com:9200 \
+  --index 'logs-{app}' --auth basic --credentials-file -    # username=... and password=... lines
+lyngbak log-receivers test search
+lyngbak log-receivers off search --project staging          # or --app, --service, or the whole workspace
+lyngbak log-storage off --app my-app                        # Lyngbak no longer keeps this app's new lines
+lyngbak log-receivers routing                               # where the logs of everything go
+```
+
+The closest setting wins: the app or service, then its project, then the workspace; `inherit` clears one. A change after which some logs would be kept nowhere asks first and names the apps. Logs on the free tier are always stored and never sent. These commands need a personal sign-in or token, because a workspace API token cannot hold the permission.
+
 ## Safety
 
 - Anything that deletes data, restarts workloads or affects live traffic asks first and names what is affected; `--yes` skips the prompt. Without a terminal and without `--yes`, the command refuses.
@@ -97,7 +113,7 @@ A linked repository always acts in its own workspace. A flag or variable naming 
 - A purchase that would take you past your spend budget in a workspace is not made: a workspace billing holder is asked to approve it, and the error names the approval. `lyngbak approvals get UUID` shows the decision; once approved, the purchase runs on its own, and running the command again does not buy it twice. `lyngbak approvals list` lists the approvals your purchases asked for, and `lyngbak billing budget` shows what you may still buy and what the workspace's Usage Billing has left under its spend limit.
 - Every create or purchase carries an `Idempotency-Key`. If its answer is lost or takes longer than 30 seconds, the CLI asks again with the same key, for up to two minutes, and the API answers with the first result instead of creating a second one. File uploads are sent once.
 - Secrets returned by the API (connection strings, access keys, env var values) are masked unless you pass `--reveal`.
-- Secret input (registry tokens, pre-shared keys, VPN keys) comes from a file or a pipe, never a flag value.
+- Secret input (registry tokens, pre-shared keys, VPN keys) comes from a file or a pipe, never a flag value. The credentials of a log receiver can also come from a prompt or the environment.
 
 ## Scripting
 
@@ -133,6 +149,7 @@ source <(lyngbak completion zsh)          # or bash; fish: lyngbak completion fi
 | `LYNGBAK_APP` | app name or UUID |
 | `LYNGBAK_REGION` | default region for create commands |
 | `LYNGBAK_COMPUTE` | default compute for create commands |
+| `LYNGBAK_LOG_RECEIVER_USERNAME`, `_PASSWORD`, `_API_KEY`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_REGION`, `_SERVICE` | credentials for `log-receivers create` and `update`, instead of `--credentials-file` or a prompt |
 | `LYNGBAK_OUTPUT` | `table` or `json` for list and get commands |
 
 ## Development

@@ -4,7 +4,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -23,6 +26,29 @@ type LogLine struct {
 	At      time.Time `json:"at"`
 	Level   string    `json:"level"`
 	Message string    `json:"message"`
+}
+
+type StoredLogs struct {
+	Lines      []LogLine
+	StorageOff bool
+}
+
+func (s *StoredLogs) UnmarshalJSON(data []byte) error {
+	if !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
+		return json.Unmarshal(data, &s.Lines)
+	}
+	var off struct {
+		LogStorage string    `json:"log_storage"`
+		Logs       []LogLine `json:"logs"`
+	}
+	if err := json.Unmarshal(data, &off); err != nil {
+		return err
+	}
+	if off.LogStorage == "" {
+		return errors.New("logs are not a list")
+	}
+	s.Lines, s.StorageOff = off.Logs, off.LogStorage == "off"
+	return nil
 }
 
 // AppMetrics is GET /apps/{uuid}/metrics.
@@ -65,18 +91,18 @@ func (c *Client) GetAppMetrics(ctx context.Context, appUUID, rng string) (*AppMe
 }
 
 // AddonLogs calls GET /apps/{uuid}/addons/{id}/logs.
-func (c *Client) AddonLogs(ctx context.Context, appUUID, id string, limit int, before time.Time) ([]LogLine, error) {
+func (c *Client) AddonLogs(ctx context.Context, appUUID, id string, limit int, before time.Time) (*StoredLogs, error) {
 	return c.logs(ctx, addonPath(appUUID, id)+"/logs", limit, before)
 }
 
 // ServiceLogs calls GET /services/{id}/logs.
-func (c *Client) ServiceLogs(ctx context.Context, id string, limit int, before time.Time) ([]LogLine, error) {
+func (c *Client) ServiceLogs(ctx context.Context, id string, limit int, before time.Time) (*StoredLogs, error) {
 	return c.logs(ctx, servicePath(id)+"/logs", limit, before)
 }
 
 // logs sends limit when positive and before when set; the server answers
 // the 24 hours ending at before (default now), oldest first.
-func (c *Client) logs(ctx context.Context, path string, limit int, before time.Time) ([]LogLine, error) {
+func (c *Client) logs(ctx context.Context, path string, limit int, before time.Time) (*StoredLogs, error) {
 	q := url.Values{}
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
@@ -87,9 +113,9 @@ func (c *Client) logs(ctx context.Context, path string, limit int, before time.T
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
-	var out []LogLine
+	var out StoredLogs
 	if err := c.do(ctx, request{method: http.MethodGet, path: path, out: &out}); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out, nil
 }

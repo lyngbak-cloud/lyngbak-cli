@@ -37,6 +37,7 @@ type App struct {
 	Region           *Region         `json:"region,omitempty"`
 	Addons           []Attachment    `json:"addons,omitempty"`
 	Billing          string          `json:"billing,omitempty"`
+	LogStorage       string          `json:"log_storage,omitempty"`
 	RAMSize          float64         `json:"ram_size,omitempty"` // MiB
 	CPUSize          float64         `json:"cpu_size,omitempty"` // cores
 	Cronjobs         []Attachment    `json:"cronjobs,omitempty"`

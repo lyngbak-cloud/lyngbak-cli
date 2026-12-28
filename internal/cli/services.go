@@ -137,7 +137,7 @@ func (o serviceOps) Backups(ctx context.Context, id string) (*api.AddonBackups, 
 	return o.client.ServiceBackups(ctx, id)
 }
 
-func (o serviceOps) Logs(ctx context.Context, id string, limit int, before time.Time) ([]api.LogLine, error) {
+func (o serviceOps) Logs(ctx context.Context, id string, limit int, before time.Time) (*api.StoredLogs, error) {
 	return o.client.ServiceLogs(ctx, id, limit, before)
 }
 
