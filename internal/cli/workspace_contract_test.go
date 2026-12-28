@@ -211,7 +211,7 @@ func TestEveryWorkspaceScopedRequestCarriesTheWorkspace(t *testing.T) {
 		}},
 		{"log-receivers", func(t *testing.T, url string) appsResult { return runLogCmd(t, receivers(), url, false, "") }},
 		{"log-receivers off", func(t *testing.T, url string) appsResult {
-			return runLogCmd(t, receivers("off", "search", "--yes"), url, false, "")
+			return runLogCmd(t, receivers("off", "search", "--all", "--yes"), url, false, "")
 		}},
 		{"log-storage off", func(t *testing.T, url string) appsResult {
 			return runLogCmd(t, storage("off", "--app", "my-app", "--yes"), url, false, "")

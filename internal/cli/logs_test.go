@@ -53,6 +53,18 @@ func (f *fakeLoki) QueryRange(_ context.Context, opts loki.QueryOptions) ([]loki
 	return f.batches[i], nil
 }
 
+type storedLoki struct{ entries []loki.Entry }
+
+func (s storedLoki) QueryRange(_ context.Context, opts loki.QueryOptions) ([]loki.Entry, error) {
+	var found []loki.Entry
+	for _, e := range s.entries {
+		if !e.TS.Before(opts.Start) {
+			found = append(found, e)
+		}
+	}
+	return found, nil
+}
+
 func entry(ns int64, proc, inst, line string) loki.Entry {
 	return loki.Entry{TS: time.Unix(0, ns).UTC(), Proc: proc, Instance: inst, Line: line}
 }
@@ -152,7 +164,7 @@ func TestLogsFollowEndsWhenStorageIsTurnedOff(t *testing.T) {
 		state = "off"
 	}))
 	defer srv.Close()
-	lk := &fakeLoki{batches: [][]loki.Entry{{entry(100, "web", "x", "a")}, {}}}
+	lk := storedLoki{[]loki.Entry{entry(100, "web", "x", "a")}}
 	watch := &storageWatch{Querier: lk, client: api.NewClient("tok", api.WithBaseURL(srv.URL)), appUUID: "u-1"}
 	var out bytes.Buffer
 	err := followLoop(context.Background(), watch, loki.QueryOptions{AppName: "my-app"}, time.Millisecond, time.Time{}, map[string]bool{}, false, &out)
@@ -161,11 +173,11 @@ func TestLogsFollowEndsWhenStorageIsTurnedOff(t *testing.T) {
 	}
 
 	storageCheckInterval = time.Hour
-	watch.checked, asked = time.Now(), 0
+	watch.off, watch.checked, asked = false, time.Now(), 0
 	if _, err := watch.QueryRange(context.Background(), loki.QueryOptions{}); err != nil || asked != 0 {
 		t.Errorf("asked %d times within the interval, err = %v", asked, err)
 	}
-	storageCheckInterval, watch.checked = 0, time.Time{}
+	watch.off, storageCheckInterval, watch.checked = false, 0, time.Time{}
 	srv.Close()
 	if _, err := watch.QueryRange(context.Background(), loki.QueryOptions{}); err != nil {
 		t.Errorf("a failed check ended the live view: %v", err)
@@ -379,8 +391,8 @@ func TestLogsFollowSaysWhenStorageIsTurnedOff(t *testing.T) {
 		_, _ = w.Write([]byte(strings.Replace(offAppsJSON, `"off"`, `"on"`, 1)))
 	}))
 	defer srv.Close()
-	r := runLogsCmd(t, []string{"my-app", "--follow"}, srv.URL, newFakeGit(), &fakeLoki{batches: [][]loki.Entry{{entry(100, "web", "x", "a")}, {}}})
-	if r.err != nil || !strings.Contains(r.stderr, `Logs of "my-app" are not stored`) {
+	r := runLogsCmd(t, []string{"my-app", "--follow"}, srv.URL, newFakeGit(), storedLoki{[]loki.Entry{entry(time.Now().UnixNano(), "web", "x", "a")}})
+	if r.err != nil || strings.Count(r.stdout, "web.x: a") != 1 || !strings.Contains(r.stderr, `Logs of "my-app" are not stored`) {
 		t.Errorf("err = %v stderr = %q", r.err, r.stderr)
 	}
 }

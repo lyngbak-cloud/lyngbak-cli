@@ -5,7 +5,6 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -14,14 +13,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/api"
-	"github.com/lyngbak-cloud/lyngbak-cli/internal/envvar"
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/exit"
 )
 
-const logScopeHelp = "Without --project, --app or --service it sets the workspace, also in a linked\n" +
-	"directory or with $LYNGBAK_APP or $LYNGBAK_PROJECT set. The closest\n" +
-	"setting wins: the app or service, then its project, then the workspace.\n" +
-	"With --app, --project picks between apps of the same name.\n" +
+const logScopeHelp = "Say what to change with one of --project, --app, --service or --all (the whole\n" +
+	"workspace); a linked directory, $LYNGBAK_APP or $LYNGBAK_PROJECT do not choose\n" +
+	"it. The closest setting wins: the app or service, then its project, then the\n" +
+	"workspace.\n" +
 	"See the result with: lyngbak log-receivers routing"
 
 func newLogStorageCmd() *cobra.Command {
@@ -47,27 +45,39 @@ func newLogStorageCmdWith(newClient clientFactory, interactive func(io.Reader) b
 	return cmd
 }
 
-type logScopeFlags struct{ project, app, service string }
+type logScopeFlags struct {
+	project, app, service string
+	all                   bool
+}
 
 func (f *logScopeFlags) bind(cmd *cobra.Command) {
 	fl := cmd.Flags()
-	fl.StringVarP(&f.project, "project", "p", "", "Set it for this project, or pick the project of --app (name or UUID)")
+	fl.StringVarP(&f.project, "project", "p", "", "Set it for this project (name or UUID)")
 	fl.StringVarP(&f.app, "app", "a", "", "Set it for this app (name or UUID)")
 	fl.StringVar(&f.service, "service", "", "Set it for this service (name or UUID)")
+	fl.BoolVar(&f.all, "all", false, "Set it for the whole workspace")
 }
 
 func (f *logScopeFlags) check(cmd *cobra.Command, value string) error {
+	var given []string
 	for _, name := range []string{"project", "app", "service"} {
-		if cmd.Flags().Changed(name) && strings.TrimSpace(cmd.Flags().Lookup(name).Value.String()) == "" {
+		if !cmd.Flags().Changed(name) {
+			continue
+		}
+		if strings.TrimSpace(cmd.Flags().Lookup(name).Value.String()) == "" {
 			return exit.New(exit.CodeUsage, "--"+name+" cannot be empty")
 		}
+		given = append(given, "--"+name)
+	}
+	if f.all {
+		given = append(given, "--all")
 	}
 	switch {
-	case f.service != "" && f.app != "":
-		return exit.New(exit.CodeUsage, "--app and --service cannot be combined")
-	case f.service != "" && f.project != "":
-		return exit.New(exit.CodeUsage, "--project and --service cannot be combined")
-	case value == "inherit" && f.project == "" && f.app == "" && f.service == "":
+	case len(given) == 0:
+		return exit.New(exit.CodeUsage, "say what to change with one of --project PROJECT, --app APP, --service SERVICE, or --all for the whole workspace")
+	case len(given) > 1:
+		return exit.New(exit.CodeUsage, strings.Join(given, " and ")+" cannot be combined; a UUID picks between apps of the same name")
+	case value == "inherit" && f.all:
 		return exit.New(exit.CodeUsage, "the workspace has nothing to inherit from; use on or off, or pass --project, --app or --service")
 	}
 	return nil
@@ -78,7 +88,10 @@ type logScope struct{ level, uuid, label string }
 func (f *logScopeFlags) resolve(ctx context.Context, cmd *cobra.Command, client *api.Client, view logView) (logScope, error) {
 	switch {
 	case f.app != "":
-		app, err := resolveApp(ctx, client, f.app, f.project, client.Workspace(), cmd.ErrOrStderr())
+		app, err := resolveApp(ctx, client, f.app, "", client.Workspace(), cmd.ErrOrStderr())
+		if err != nil && strings.HasSuffix(err.Error(), "; pass --project") {
+			return logScope{}, exit.New(exit.CodeUsage, strings.TrimSuffix(err.Error(), "--project")+"its UUID, see: lyngbak apps")
+		}
 		if err != nil {
 			return logScope{}, err
 		}
@@ -127,7 +140,7 @@ func newLogScope(level, uuid, name string) (logScope, error) {
 }
 
 func (d logDeps) newStorageSwitchCmd(value string) *cobra.Command {
-	return d.newSwitchCmd(value, "[--project PROJECT | --app APP | --service SERVICE]", cobra.NoArgs,
+	return d.newSwitchCmd(value, "(--project PROJECT | --app APP | --service SERVICE | --all)", cobra.NoArgs,
 		map[string]string{
 			"on":      "Store logs in Lyngbak",
 			"off":     "Stop storing logs in Lyngbak",
@@ -139,7 +152,7 @@ func (d logDeps) newStorageSwitchCmd(value string) *cobra.Command {
 }
 
 func (d logDeps) newReceiverSwitchCmd(value string) *cobra.Command {
-	return d.newSwitchCmd(value, "NAME [--project PROJECT | --app APP | --service SERVICE]", cobra.ExactArgs(1),
+	return d.newSwitchCmd(value, "NAME (--project PROJECT | --app APP | --service SERVICE | --all)", cobra.ExactArgs(1),
 		map[string]string{
 			"on":      "Send logs to a receiver",
 			"off":     "Stop sending logs to a receiver",
@@ -167,7 +180,10 @@ func (d logDeps) newSwitchCmd(value, use string, args cobra.PositionalArgs, shor
 	}
 	f.bind(cmd)
 	if value != "on" {
-		cmd.Long += "\n\nAsks first when some logs would then be kept nowhere, and names those apps;\n--yes skips the question."
+		cmd.Long += "\n\nAsks first when some logs would then be kept nowhere, and names those apps;\n--yes skips the question, and prints them as a warning."
+		if value == "off" {
+			cmd.Long += " With --all it\nasks even when no logs are lost."
+		}
 		cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Change it without asking")
 	}
 	return cmd
@@ -198,17 +214,19 @@ func (d logDeps) setLogCell(cmd *cobra.Command, args []string, value string, f l
 	if err != nil {
 		return err
 	}
-	if name := cmp.Or(envvar.Get("LYNGBAK_APP"), envvar.Get(envProjectName)); scope.level == "workspace" && name != "" {
-		fmt.Fprintf(cmd.ErrOrStderr(), "This sets the whole workspace, not %q from the environment; pass --app, --project or --service to set less.\n", name)
-	}
 	after := before.with(logCellKey{scope.level, scope.uuid, column}, value)
 	if value != "on" {
-		if loss := findLogLoss(ctx, client, before, after); loss.any() {
+		loss := findLogLoss(ctx, client, before, after, f.all)
+		items := loss.items()
+		if f.all {
+			items = append([]string{"it reaches every project, app and service without a setting of its own"}, items...)
+		}
+		if f.all || loss.any() {
 			verb := "turn off"
 			if value == "inherit" {
 				verb = "inherit"
 			}
-			if err := confirmDestructive(cmd, client, d.interactive, yes, destructive{verb: verb, what: what, prep: "for", target: scope.label, items: loss.items()}); err != nil {
+			if err := confirmDestructive(cmd, client, d.interactive, yes, destructive{verb: verb, what: what, prep: "for", target: scope.label, items: items}); err != nil {
 				return err
 			}
 		}

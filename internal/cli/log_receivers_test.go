@@ -45,20 +45,24 @@ const logAppsJSON = `[{"uuid":"a-1","name":"web","project_id":"p-1","region":{"i
 
 type logServer struct {
 	*httptest.Server
-	mu         sync.Mutex
-	reqs       []string
-	bodies     []string
-	receivers  string
-	routing    *api.LogRouting
-	services   string
-	apps       string
-	unchanged  bool
-	status     int
-	appsDown   bool
-	errBody    string
-	readStatus int
-	readBody   string
-	dropWrites bool
+	mu          sync.Mutex
+	reqs        []string
+	bodies      []string
+	receivers   string
+	routing     *api.LogRouting
+	services    string
+	apps        string
+	unchanged   bool
+	status      int
+	appsDown    bool
+	stacks      map[string][]string
+	stacksDown  bool
+	domains     map[string]string
+	domainsDown bool
+	errBody     string
+	readStatus  int
+	readBody    string
+	dropWrites  bool
 }
 
 func routedRow(level, uuid, name, project string, cells ...string) api.LogRoutingRow {
@@ -159,6 +163,30 @@ func newLogServer(t *testing.T) *logServer {
 			http.Error(w, `{"error":"broken"}`, http.StatusInternalServerError)
 		case r.Method == http.MethodGet && r.URL.Path == "/apps":
 			_, _ = w.Write([]byte(s.apps))
+		case r.Method == http.MethodGet && r.URL.Path == "/stacks" && !s.stacksDown:
+			list := []map[string]string{}
+			for uuid := range s.stacks {
+				list = append(list, map[string]string{"uuid": uuid})
+			}
+			_ = json.NewEncoder(w).Encode(list)
+		case r.Method == http.MethodGet && len(s.stacks[strings.TrimPrefix(r.URL.Path, "/stacks/")]) > 0:
+			items := []map[string]string{}
+			for _, uuid := range s.stacks[strings.TrimPrefix(r.URL.Path, "/stacks/")] {
+				items = append(items, map[string]string{"item_type": "App", "item_uuid": uuid})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"services": items})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/stacks"):
+			http.Error(w, `{"error":"broken"}`, http.StatusInternalServerError)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/domains"):
+			if s.domainsDown {
+				http.Error(w, `{"error":"broken"}`, http.StatusInternalServerError)
+				return
+			}
+			list := []map[string]string{{"name": "other.example.net"}}
+			if name := s.domains[strings.Split(r.URL.Path, "/")[2]]; name != "" {
+				list = append(list, map[string]string{"name": name})
+			}
+			_ = json.NewEncoder(w).Encode(list)
 		case r.Method == http.MethodGet && r.URL.Path == "/workspaces":
 			_, _ = w.Write([]byte(`[]`))
 		case r.Method == http.MethodGet && r.URL.Path == "/projects":
@@ -489,6 +517,9 @@ func TestLogReceiversUpdateSendsOnlyChanges(t *testing.T) {
 		{"clear", []string{"inside", "--pipeline", "", "--no-parse-json"}, `{"settings":{"pipeline":"","parse_json":false}}`, []string{"pipeline"}},
 		{"no credentials to send", []string{"inside", "--endpoint", "https://es.example.com"},
 			`{"endpoint":"https://es.example.com","target_app_uuid":null,"target_port":null,"target_scheme":null}`, []string{"app site, port 9200 (http) → https://es.example.com"}},
+		{"parsing off by value", []string{"inside", "--parse-json=false"}, `{"settings":{"parse_json":false}}`, []string{"parse JSON on → off"}},
+		{"new credentials for an app", []string{"inside", "--auth", "none", "--index", "new"},
+			`{"target_app_uuid":"a-3","target_port":9200,"target_scheme":"http","settings":{"index":"new"},"credentials":{"type":"none"}}`, []string{"credentials"}},
 		{"port only", []string{"inside", "--target-port", "9201"}, `{"target_port":9201}`, []string{"9201"}},
 	}
 	for _, tc := range cases {
@@ -584,6 +615,11 @@ func TestLogReceiversUpdateRefusals(t *testing.T) {
 		{[]string{"search", "--name", "inside"}, "already exists"},
 		{[]string{"search", "--name", ""}, "--name"},
 		{[]string{"inside", "--credentials-file", "-"}, "--auth"},
+		{[]string{"search", "--paused=false", "--index", "new"}, "--paused takes no value"},
+		{[]string{"search", "--resumed=false"}, "--resumed takes no value"},
+		{[]string{"search", "--no-ca=false", "--index", "new"}, "--no-ca takes no value"},
+		{[]string{"search", "--no-tls-name=false", "--index", "new"}, "--no-tls-name takes no value"},
+		{[]string{"search", "--no-parse-json=false"}, "--no-parse-json takes no value"},
 	}
 	for _, tc := range cases {
 		srv := setupLogs(t)
@@ -629,8 +665,8 @@ func TestLogReceiversTestAndRetry(t *testing.T) {
 }
 
 func TestLogCommandsWithoutEndpointsOrPermission(t *testing.T) {
-	commands := [][]string{receivers(), receivers("get", "search"), receivers("routing"), receivers("on", "search"), receivers("test", "search"),
-		receivers("create", "x", "--endpoint", "https://es.example.com", "--index", "i"), {"log-storage", "off"}, {"log-storage", "on", "--app", "web"}}
+	commands := [][]string{receivers(), receivers("get", "search"), receivers("routing"), receivers("on", "search", "--all"), receivers("test", "search"),
+		receivers("create", "x", "--endpoint", "https://es.example.com", "--index", "i"), {"log-storage", "off", "--all"}, {"log-storage", "on", "--app", "web"}}
 	for _, args := range commands {
 		srv := setupLogs(t)
 		srv.readStatus, srv.readBody = 404, `<html>not here</html>`
@@ -646,4 +682,71 @@ func TestLogCommandsWithoutEndpointsOrPermission(t *testing.T) {
 	srv := setupLogs(t)
 	srv.readStatus, srv.readBody = 404, `{"error":"Workspace not found or access denied"}`
 	wantFailure(t, runLogCmd(t, receivers(), srv.URL, false, ""), exit.CodeNotFound, "is not accessible with this token")
+}
+
+func TestLogCredentialsKeepTheirSpaces(t *testing.T) {
+	const password = "  pass word  "
+	body := `{"name":"archive","endpoint":"https://es.example.com","settings":{"index":"logs"},"credentials":{"type":"basic","username":"writer","password":"` + password + `"}}`
+	args := receivers("create", "archive", "--endpoint", "https://es.example.com", "--index", "logs", "--auth", "basic")
+	for name, run := range map[string]func(*testing.T, string) appsResult{
+		"file": func(t *testing.T, url string) appsResult {
+			return runLogCmd(t, append(args, "--credentials-file", "-"), url, false, "username=writer\r\npassword="+password+"\r\n")
+		},
+		"environment": func(t *testing.T, url string) appsResult {
+			t.Setenv("LYNGBAK_LOG_RECEIVER_USERNAME", "writer")
+			t.Setenv("LYNGBAK_LOG_RECEIVER_PASSWORD", password)
+			return runLogCmd(t, args, url, false, "")
+		},
+		"prompt": func(t *testing.T, url string) appsResult {
+			return runLogCmd(t, args, url, true, "writer\r\n"+password+"\r\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := setupLogs(t)
+			wantOK(t, run(t, srv.URL))
+			srv.wantWrite(t, "POST /log_receivers", body)
+		})
+	}
+}
+
+func TestLogCredentialsFileOpenToOthers(t *testing.T) {
+	for mode, warned := range map[os.FileMode]bool{0o600: false, 0o640: true, 0o604: true} {
+		srv := setupLogs(t)
+		file := filepath.Join(t.TempDir(), "creds")
+		if err := os.WriteFile(file, []byte("username=writer\npassword="+logPassword), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(file, mode); err != nil {
+			t.Fatal(err)
+		}
+		r := runLogCmd(t, receivers("create", "archive", "--endpoint", "https://es.example.com", "--index", "logs", "--auth", "basic", "--credentials-file", file), srv.URL, false, "")
+		wantOK(t, r)
+		if got := strings.Contains(r.stderr, "can be read by others"); got != warned {
+			t.Errorf("mode %o: stderr = %q", mode, r.stderr)
+		}
+	}
+}
+
+func TestLogSecretsAreTypedHidden(t *testing.T) {
+	old := hiddenLogInput
+	t.Cleanup(func() { hiddenLogInput = old })
+	hidden := 0
+	hiddenLogInput = func(io.Reader) (func() ([]byte, error), bool) {
+		return func() ([]byte, error) { hidden++; return []byte(logPassword + " "), nil }, true
+	}
+	for auth, tc := range map[string]struct {
+		stdin, body string
+	}{
+		"basic":   {"writer\n", `"username":"writer","password":"` + logPassword + ` "`},
+		"api_key": {"", `"api_key":"` + logPassword + ` "`},
+		"aws":     {"AKIA\neu-west-1\nes\n", `"access_key_id":"AKIA","secret_access_key":"` + logPassword + ` ","region":"eu-west-1","service":"es"`},
+	} {
+		srv := setupLogs(t)
+		hidden = 0
+		wantOK(t, runLogCmd(t, receivers("create", "archive", "--endpoint", "https://es.example.com", "--index", "logs", "--auth", auth), srv.URL, true, tc.stdin))
+		srv.wantWrite(t, "POST /log_receivers", `{"name":"archive","endpoint":"https://es.example.com","settings":{"index":"logs"},"credentials":{"type":"`+auth+`",`+tc.body+`}}`)
+		if hidden != 1 {
+			t.Errorf("%s: %d hidden prompts, want 1", auth, hidden)
+		}
+	}
 }

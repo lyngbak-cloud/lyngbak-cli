@@ -18,6 +18,11 @@ import (
 const maxInputSize = 64 << 10
 
 func readInput(flag, path string, in io.Reader, interactive func(io.Reader) bool) (string, error) {
+	value, err := readRawInput(flag, path, in, interactive)
+	return strings.TrimSpace(value), err
+}
+
+func readRawInput(flag, path string, in io.Reader, interactive func(io.Reader) bool) (string, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return "", exit.New(exit.CodeUsage, flag+" cannot be empty; name a file, or - for stdin")
@@ -46,8 +51,8 @@ func readInput(flag, path string, in io.Reader, interactive func(io.Reader) bool
 	if len(data) > maxInputSize {
 		return "", exit.New(exit.CodeUsage, fmt.Sprintf("%s %s is larger than %d KiB; is it the right file?", flag, label, maxInputSize>>10))
 	}
-	value := strings.TrimSpace(string(data))
-	if value == "" {
+	value := string(data)
+	if strings.TrimSpace(value) == "" {
 		return "", exit.New(exit.CodeUsage, fmt.Sprintf("%s %s is empty", flag, label))
 	}
 	return value, nil
