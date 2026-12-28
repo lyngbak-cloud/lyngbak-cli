@@ -40,6 +40,7 @@ func TestLogTestWaitsForItsResult(t *testing.T) {
 	pending := `{"region":"us-east-1","state":"pending","error":null}`
 	refused := `{"region":"us-east-1","state":"failed","error":{"class":"auth","status":401,"message":"bad \u001b[2Jlogin"}}`
 	silent := `{"region":"us-east-1","state":"failed","error":{"class":"no_answer","status":null,"message":"The region did not answer."}}`
+	untried := `{"region":"us-east-1","state":"not_tried","error":{"class":"too_soon","status":null,"message":"the receiver was tested a moment ago"}}`
 	noTest := logPoll{fields: `"test":null`}
 	cases := []struct {
 		name   string
@@ -64,6 +65,9 @@ func TestLogTestWaitsForItsResult(t *testing.T) {
 		{"never a result", []logPoll{noTest}, 3, exit.CodeNetwork, nil, []string{"no answer", "may still arrive"}, "arrived."},
 		{"another test took its place", []logPoll{testResult("2026-12-28T10:00:06.000Z", "delivered", eu)}, 1, exit.CodeNetwork, nil, []string{"another test"}, "eu-east-1: delivered"},
 		{"a state of a newer server", []logPoll{testResult(at, "skipped", `{"region":"eu-east-1","state":"skipped"}`, us)}, 1, exit.CodeGeneral, []string{"eu-east-1: skipped"}, []string{"eu-east-1"}, "arrived."},
+		{"not tried", []logPoll{testResult(at, "not_tried", eu, untried)}, 1, exit.CodeNetwork, []string{"eu-east-1: delivered", "us-east-1: not tried: too_soon"}, []string{"not tried in us-east-1", "says nothing about", "lyngbak log-receivers test search"}, "did not arrive"},
+		{"not tried, from an older server", []logPoll{testResult(at, "failed", eu, strings.Replace(untried, "not_tried", "failed", 1))}, 1, exit.CodeNetwork, []string{"us-east-1: not tried: too_soon"}, []string{"not tried in us-east-1"}, "did not arrive"},
+		{"one failed, one not tried", []logPoll{testResult(at, "failed", strings.Replace(refused, "us-", "eu-", 1), untried)}, 1, exit.CodeGeneral, []string{"us-east-1: not tried"}, []string{"did not arrive in eu-east-1"}, "arrived."},
 		{"a passing failure", []logPoll{{status: 503}, testResult(at, "delivered", eu, us)}, 2, 0, []string{"eu-east-1: delivered"}, nil, ""},
 		{"rate limited for a moment", []logPoll{{status: 429, retryAfter: "0"}, testResult(at, "delivered", eu, us)}, 2, 0, []string{"eu-east-1: delivered"}, nil, ""},
 		{"rate limited for longer", []logPoll{{status: 429, retryAfter: "130"}}, 1, exit.CodeNetwork, nil, []string{"was sent", "2m10s", "lyngbak log-receivers get search"}, ""},
@@ -92,6 +96,19 @@ func TestLogTestWaitsForItsResult(t *testing.T) {
 			srv.wantWrite(t, "POST /log_receivers/r-1/test", "")
 		})
 	}
+}
+
+func TestLogTestTooSoon(t *testing.T) {
+	fastLogTest(t)
+	srv := setupLogs(t)
+	srv.status, srv.retryAfter = 429, "7"
+	srv.errBody = `{"error":"This log receiver was tested a moment ago. Try again in 7 seconds."}`
+	r := runLogCmd(t, receivers("test", "search"), srv.URL, false, "")
+	wantFailure(t, r, exit.CodeNetwork, "Try again in 7 seconds.")
+	if strings.Contains(errText(r.err), "arrive") || srv.polled != 0 {
+		t.Errorf("reports a refused test as sent (%d reads): %v", srv.polled, r.err)
+	}
+	srv.wantWrite(t, "POST /log_receivers/r-1/test", "")
 }
 
 func TestLogTestOutdated(t *testing.T) {

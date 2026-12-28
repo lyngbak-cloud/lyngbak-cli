@@ -129,7 +129,7 @@ The closest setting wins: the app or service, then its project, then the workspa
   | 3 | not authenticated |
   | 4 | not found |
   | 5 | permission denied |
-  | 6 | network failure, API rejection, or a log receiver test that proves nothing (no answer in time, or earlier settings) |
+  | 6 | network failure, API rejection, or a log receiver test that proves nothing (no answer in time, not tried, or earlier settings) |
   | 7 | cancelled, such as Ctrl-C while a log receiver test waits |
 
 ## Shell completion
