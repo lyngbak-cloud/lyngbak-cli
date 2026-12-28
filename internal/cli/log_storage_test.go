@@ -49,6 +49,32 @@ func TestLogRoutingTable(t *testing.T) {
 	}
 }
 
+func TestLogRoutingPrintsNamesTheFlagsTake(t *testing.T) {
+	suffixed := strings.Replace(logAppsJSON, `"name":"web"`, `"name":"web-x1y2z","label":"web"`, 1)
+	srv := setupLogs(t)
+	srv.apps = suffixed
+	r := runLogCmd(t, receivers("routing"), srv.URL, false, "")
+	wantOK(t, r)
+	wantText(t, r.stdout, "│ web-x1y2z ", "│ hobby ", "│ db ", "│ shop ")
+	wantOK(t, runLogCmd(t, receivers("on", "search", "--app", "web-x1y2z"), srv.URL, false, ""))
+	srv.wantWrite(t, "PUT /log_routing", oneCell("app", "a-1", "r-1", "on"))
+
+	srv = setupLogs(t)
+	srv.apps = suffixed
+	srv.routing.Receivers = nil
+	srv.receivers = "[]"
+	r = runLogCmd(t, storage("off", "--project", "shop", "--yes"), srv.URL, false, "")
+	wantOK(t, r)
+	wantText(t, r.stderr, `app "web-x1y2z" (project shop)`)
+
+	srv = setupLogs(t)
+	srv.appsDown = true
+	r = runLogCmd(t, receivers("routing"), srv.URL, false, "")
+	wantOK(t, r)
+	wantText(t, r.stdout, "│ web ")
+	wantText(t, r.stderr, "labels", "--app")
+}
+
 func TestLogRoutingOfAProject(t *testing.T) {
 	srv := setupLogs(t)
 	wantOK(t, runLogCmd(t, receivers("routing", "--project", "shop"), srv.URL, false, ""))
