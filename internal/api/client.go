@@ -146,11 +146,12 @@ func workspaceHeader(id string) map[string]string {
 }
 
 type request struct {
-	method  string
-	path    string
-	in      any // optional request body; encoded as JSON when non-nil
-	out     any // optional response target; decoded from JSON when non-nil
-	headers map[string]string
+	method   string
+	path     string
+	in       any // optional request body; encoded as JSON when non-nil
+	out      any // optional response target; decoded from JSON when non-nil
+	headers  map[string]string
+	answered *http.Header // optional target for the response headers
 }
 
 // do performs an authenticated request and decodes a JSON response. It
@@ -185,6 +186,9 @@ func (c *Client) do(ctx context.Context, r request) error {
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return statusError(resp, req)
+	}
+	if r.answered != nil {
+		*r.answered = resp.Header
 	}
 	if r.out == nil {
 		return nil

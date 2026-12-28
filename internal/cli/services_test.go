@@ -143,6 +143,9 @@ func newServicesServer(t *testing.T) *servicesServer {
 			s.mu.Lock()
 			s.query = r.URL.RawQuery
 			s.mu.Unlock()
+			if s.logs == "[]" {
+				w.Header().Set("X-Log-Storage", "off")
+			}
 			_, _ = w.Write([]byte(s.logs))
 		case parts[0] == "services" && r.Method == http.MethodGet && len(parts) == 3 && parts[2] == "backups":
 			_, _ = w.Write([]byte(addonBackupsJSON))
@@ -784,7 +787,7 @@ func TestServicesLogs(t *testing.T) {
 }
 
 func TestDatabaseLogsNotStored(t *testing.T) {
-	const off = `{"log_storage":"off","logs":[]}`
+	const off = "[]"
 	services := setupServices(t)
 	services.logs = off
 	addons := setupAddons(t)

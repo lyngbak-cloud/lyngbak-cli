@@ -4,10 +4,7 @@
 package api
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -31,24 +28,6 @@ type LogLine struct {
 type StoredLogs struct {
 	Lines      []LogLine
 	StorageOff bool
-}
-
-func (s *StoredLogs) UnmarshalJSON(data []byte) error {
-	if !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
-		return json.Unmarshal(data, &s.Lines)
-	}
-	var off struct {
-		LogStorage string    `json:"log_storage"`
-		Logs       []LogLine `json:"logs"`
-	}
-	if err := json.Unmarshal(data, &off); err != nil {
-		return err
-	}
-	if off.LogStorage == "" {
-		return errors.New("logs are not a list")
-	}
-	s.Lines, s.StorageOff = off.Logs, off.LogStorage == "off"
-	return nil
 }
 
 // AppMetrics is GET /apps/{uuid}/metrics.
@@ -114,8 +93,10 @@ func (c *Client) logs(ctx context.Context, path string, limit int, before time.T
 		path += "?" + q.Encode()
 	}
 	var out StoredLogs
-	if err := c.do(ctx, request{method: http.MethodGet, path: path, out: &out}); err != nil {
+	var header http.Header
+	if err := c.do(ctx, request{method: http.MethodGet, path: path, out: &out.Lines, answered: &header}); err != nil {
 		return nil, err
 	}
+	out.StorageOff = header.Get("X-Log-Storage") == "off"
 	return &out, nil
 }
