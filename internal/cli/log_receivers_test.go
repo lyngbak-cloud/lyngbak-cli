@@ -71,6 +71,7 @@ type logServer struct {
 	testAnswer  string
 	polls       []logPoll
 	polled      int
+	onPoll      func()
 }
 
 func routedRow(level, uuid, name, project string, cells ...string) api.LogRoutingRow {
@@ -171,6 +172,9 @@ func newLogServer(t *testing.T) *logServer {
 		case r.Method == http.MethodGet && r.URL.Path == "/log_receivers/r-1" && len(s.polls) > 0:
 			poll := s.polls[min(s.polled, len(s.polls)-1)]
 			s.polled++
+			if s.onPoll != nil {
+				s.onPoll()
+			}
 			if poll.status != 0 {
 				w.Header().Set("Retry-After", poll.retryAfter)
 				w.WriteHeader(poll.status)

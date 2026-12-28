@@ -98,7 +98,7 @@ A linked repository always acts in its own workspace. A flag or variable naming 
 ```sh
 pass show search | lyngbak log-receivers create search --endpoint https://search.example.com:9200 \
   --index 'logs-{app}' --auth basic --credentials-file -    # username=... and password=... lines
-lyngbak log-receivers test search                           # waits for the answer; fails if it did not arrive
+lyngbak log-receivers test search                           # waits for the answer; fails unless it arrived
 lyngbak log-receivers get search                            # settings, delivery state, last error, waiting lines
 lyngbak log-receivers off search --project staging          # or --app, --service, or --all
 lyngbak log-storage off --app my-app                        # Lyngbak no longer keeps this app's new lines
@@ -124,13 +124,13 @@ The closest setting wins: the app or service, then its project, then the workspa
   | Code | Meaning |
   | --- | --- |
   | 0 | success |
-  | 1 | other failure |
+  | 1 | other failure, such as a log receiver test that did not arrive |
   | 2 | usage error (unknown flag or command, wrong arguments, missing confirmation) |
   | 3 | not authenticated |
   | 4 | not found |
   | 5 | permission denied |
-  | 6 | network failure or API rejection |
-  | 7 | cancelled |
+  | 6 | network failure, API rejection, or a log receiver test that proves nothing (no answer in time, or earlier settings) |
+  | 7 | cancelled, such as Ctrl-C while a log receiver test waits |
 
 ## Shell completion
 

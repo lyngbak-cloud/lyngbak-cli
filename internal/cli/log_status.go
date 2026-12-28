@@ -10,8 +10,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -120,7 +123,7 @@ func printLogDelivery(row func(k, v string), r api.LogReceiver) {
 	}
 	text := formatTimestamp(t.SentAt) + " " + logPlainText(t.State)
 	if t.Outdated {
-		text += ", but the receiver was changed after it"
+		text += ", with earlier settings"
 	}
 	row("Last test", text)
 	for _, region := range t.Regions {
@@ -138,21 +141,23 @@ func logTestRegion(r api.LogReceiverTestRegion) string {
 
 func reportLogTest(ctx context.Context, cmd *cobra.Command, client *api.Client, r api.LogReceiver, sent *api.LogReceiverTest) error {
 	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
-	regions := dash(strings.Join(sent.Regions, ", "))
+	regions := dash(logPlainText(strings.Join(sent.Regions, ", ")))
 	sentAt, err := time.Parse(time.RFC3339, sent.SentAt)
 	if err != nil {
 		fmt.Fprintf(out, "Test event for %s is on its way from %s. This Lyngbak API does not report whether it arrived; look for \"Lyngbak test event\" in the receiver.\n", r.Name, regions)
 		return nil
 	}
 	fmt.Fprintf(errOut, "Test event for %s is on its way from %s; waiting for the answer...\n", r.Name, regions)
-	result, err := awaitLogTest(ctx, client, r, sentAt)
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	result, err := awaitLogTest(ctx, client, r, sent.Regions, sentAt)
 	if err != nil {
 		return err
 	}
-	return printLogTest(out, errOut, r, result)
+	return printLogTest(out, r, result)
 }
 
-func awaitLogTest(ctx context.Context, client *api.Client, r api.LogReceiver, sentAt time.Time) (*api.LogReceiverTestResult, error) {
+func awaitLogTest(ctx context.Context, client *api.Client, r api.LogReceiver, asked []string, sentAt time.Time) (*api.LogReceiverTestResult, error) {
 	limited, cancel := context.WithTimeout(ctx, logTestWait)
 	defer cancel()
 	deadline := time.Now().Add(logTestWait)
@@ -200,18 +205,30 @@ func awaitLogTest(ctx context.Context, client *api.Client, r api.LogReceiver, se
 			continue
 		}
 		result = full.Test.Value
-		pending := func(region api.LogReceiverTestRegion) bool { return region.State == "pending" }
-		if !slices.ContainsFunc(result.Regions, pending) && result.State != "pending" {
+		for _, code := range asked {
+			if !slices.ContainsFunc(result.Regions, func(region api.LogReceiverTestRegion) bool { return region.Region == code }) {
+				result.Regions = append(result.Regions, api.LogReceiverTestRegion{Region: code, State: "pending"})
+			}
+		}
+		if result.Outdated || !logTestUnanswered(result) {
 			return result, nil
 		}
 	}
 	if ctx.Err() != nil {
-		return nil, exit.New(exit.CodeCancelled, "stopped waiting; the test event was sent")
+		return nil, exit.New(exit.CodeCancelled, "stopped waiting; the test event was sent, see: lyngbak log-receivers get "+r.Name)
 	}
 	if result == nil && failed != nil {
 		return nil, unread(failed, "later")
 	}
 	return result, nil
+}
+
+func logTestPending(r api.LogReceiverTestRegion) bool {
+	return r.State == "pending" || r.State == "failed" && r.Error != nil && r.Error.Class == "no_answer"
+}
+
+func logTestUnanswered(t *api.LogReceiverTestResult) bool {
+	return t == nil || t.State == "pending" || len(t.Regions) == 0 || slices.ContainsFunc(t.Regions, logTestPending)
 }
 
 func waitLogTest(ctx context.Context, delay time.Duration) error {
@@ -223,26 +240,22 @@ func waitLogTest(ctx context.Context, delay time.Duration) error {
 	}
 }
 
-func printLogTest(out, errOut io.Writer, r api.LogReceiver, result *api.LogReceiverTestResult) error {
+func printLogTest(out io.Writer, r api.LogReceiver, result *api.LogReceiverTestResult) error {
 	var failed, pending, other []string
-	state := "pending"
 	if result != nil {
-		state = result.State
 		for _, region := range result.Regions {
-			fmt.Fprintln(out, logTestRegion(region))
 			name := logPlainText(region.Region)
-			switch region.State {
-			case "delivered":
-			case "failed":
-				failed = append(failed, name)
-			case "pending":
+			switch {
+			case logTestPending(region):
+				fmt.Fprintf(out, "%s: no answer yet\n", name)
 				pending = append(pending, name)
-			default:
+				continue
+			case region.State == "failed":
+				failed = append(failed, name)
+			case region.State != "delivered":
 				other = append(other, name)
 			}
-		}
-		if result.Outdated {
-			fmt.Fprintln(errOut, "The log receiver was changed after the settings this test used; test again.")
+			fmt.Fprintln(out, logTestRegion(region))
 		}
 	}
 	in := func(regions []string) string {
@@ -252,11 +265,13 @@ func printLogTest(out, errOut io.Writer, r api.LogReceiver, result *api.LogRecei
 		return " in " + strings.Join(regions, ", ")
 	}
 	switch {
-	case len(failed) > 0 || state == "failed":
+	case result != nil && result.Outdated:
+		return exit.New(exit.CodeNetwork, fmt.Sprintf("the test used earlier settings of log receiver %s, so it proves nothing about the current ones; test again: lyngbak log-receivers test %s", r.Name, r.Name))
+	case len(failed) > 0:
 		return exit.New(exit.CodeGeneral, fmt.Sprintf("the test event for log receiver %s did not arrive%s", r.Name, in(failed)))
-	case len(pending) > 0 || state == "pending":
+	case logTestUnanswered(result):
 		return exit.New(exit.CodeNetwork, fmt.Sprintf("no answer came%s within %s; the test event may still arrive, see: lyngbak log-receivers get %s", in(pending), logTestWait, r.Name))
-	case len(other) > 0 || state != "delivered":
+	case len(other) > 0 || result.State != "delivered":
 		return exit.New(exit.CodeGeneral, fmt.Sprintf("the test event for log receiver %s is not reported as delivered%s", r.Name, in(other)))
 	}
 	fmt.Fprintf(out, "The test event for %s arrived.\n", r.Name)
