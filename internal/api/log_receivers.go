@@ -21,22 +21,30 @@ var LogReceiverAuthFields = map[string][]string{
 }
 
 type LogReceiver struct {
-	UUID          string                  `json:"uuid"`
-	Name          string                  `json:"name"`
-	Kind          string                  `json:"kind,omitempty"`
-	Enabled       *bool                   `json:"enabled,omitempty"`
-	DefaultOn     *bool                   `json:"default_on,omitempty"`
-	Sources       []string                `json:"sources,omitempty"`
-	Endpoint      *string                 `json:"endpoint,omitempty"`
-	TargetAppUUID *string                 `json:"target_app_uuid,omitempty"`
-	TargetPort    *int                    `json:"target_port,omitempty"`
-	TargetScheme  *string                 `json:"target_scheme,omitempty"`
-	Settings      *LogReceiverSettings    `json:"settings,omitempty"`
-	Credentials   *LogReceiverCredentials `json:"credentials,omitempty"`
-	CACertificate *string                 `json:"ca_certificate,omitempty"`
-	TLSServerName *string                 `json:"tls_server_name,omitempty"`
-	CreatedAt     string                  `json:"created_at,omitempty"`
-	UpdatedAt     string                  `json:"updated_at,omitempty"`
+	UUID          string                          `json:"uuid"`
+	Name          string                          `json:"name"`
+	Kind          string                          `json:"kind,omitempty"`
+	Enabled       *bool                           `json:"enabled,omitempty"`
+	DefaultOn     *bool                           `json:"default_on,omitempty"`
+	Sources       []string                        `json:"sources,omitempty"`
+	Endpoint      *string                         `json:"endpoint,omitempty"`
+	TargetAppUUID *string                         `json:"target_app_uuid,omitempty"`
+	TargetPort    *int                            `json:"target_port,omitempty"`
+	TargetScheme  *string                         `json:"target_scheme,omitempty"`
+	Settings      *LogReceiverSettings            `json:"settings,omitempty"`
+	Credentials   *LogReceiverCredentials         `json:"credentials,omitempty"`
+	CACertificate *string                         `json:"ca_certificate,omitempty"`
+	TLSServerName *string                         `json:"tls_server_name,omitempty"`
+	CreatedAt     string                          `json:"created_at,omitempty"`
+	UpdatedAt     string                          `json:"updated_at,omitempty"`
+	State         string                          `json:"state,omitempty"`
+	Status        Reported[LogReceiverDelivery]   `json:"status,omitzero"`
+	Test          Reported[LogReceiverTestResult] `json:"test,omitzero"`
+}
+
+type LogReceiverTest struct {
+	Regions []string `json:"regions"`
+	SentAt  string   `json:"sent_at"`
 }
 
 type LogReceiverSettings struct {
@@ -119,14 +127,12 @@ func (c *Client) DeleteLogReceiver(ctx context.Context, uuid string) error {
 	return c.do(ctx, request{method: http.MethodDelete, path: logReceiverPath(uuid)})
 }
 
-func (c *Client) TestLogReceiver(ctx context.Context, uuid string) ([]string, error) {
-	var out struct {
-		Regions []string `json:"regions"`
-	}
+func (c *Client) TestLogReceiver(ctx context.Context, uuid string) (*LogReceiverTest, error) {
+	var out LogReceiverTest
 	if err := c.do(ctx, request{method: http.MethodPost, path: logReceiverPath(uuid) + "/test", out: &out}); err != nil {
 		return nil, err
 	}
-	return out.Regions, nil
+	return &out, nil
 }
 
 func (c *Client) RetryLogReceiver(ctx context.Context, uuid string) (*LogReceiver, error) {

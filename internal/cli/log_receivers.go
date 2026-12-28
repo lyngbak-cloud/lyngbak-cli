@@ -171,7 +171,7 @@ func (d logDeps) list(cmd *cobra.Command) error {
 		if r.Credentials != nil {
 			signIn = r.Credentials.Type
 		}
-		tbl.Row(r.Name, dash(logTarget(r, names)), logReceiverState(r), logDefault(r), dash(strings.Join(r.Sources, ", ")), dash(signIn))
+		tbl.Row(r.Name, dash(logTarget(r, names)), dash(logDeliveryState(r)), logDefault(r), dash(strings.Join(r.Sources, ", ")), dash(signIn))
 	}
 	if err := tbl.Render(out); err != nil {
 		return err
@@ -227,7 +227,7 @@ func logDefault(r api.LogReceiver) string {
 func (d logDeps) newGetCmd() *cobra.Command {
 	return withJSON(&cobra.Command{
 		Use:           "get NAME",
-		Short:         "Show a log receiver's settings",
+		Short:         "Show a log receiver's settings and how delivery goes",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.ExactArgs(1),
@@ -253,7 +253,12 @@ func (d logDeps) newGetCmd() *cobra.Command {
 }
 
 func printLogReceiver(w io.Writer, r api.LogReceiver, names map[string]string) {
-	row := func(k, v string) { fmt.Fprintf(w, "%-15s %s\n", k+":", v) }
+	row := func(k, v string) {
+		if k != "" {
+			k += ":"
+		}
+		fmt.Fprintf(w, "%-15s %s\n", k, v)
+	}
 	row("Name", r.Name)
 	row("UUID", r.UUID)
 	if r.Enabled == nil {
@@ -261,7 +266,11 @@ func printLogReceiver(w io.Writer, r api.LogReceiver, names map[string]string) {
 	}
 	row("Kind", dash(r.Kind))
 	row("Sends to", dash(logTarget(r, names)))
-	row("State", logReceiverState(r))
+	state := logDeliveryState(r)
+	if r.Status.Value != nil {
+		state = logSince(*r.Status.Value)
+	}
+	row("State", dash(state))
 	row("Turned on", logDefault(r)+" for the workspace")
 	row("Sources", dash(strings.Join(r.Sources, ", ")))
 	if s := r.Settings; s != nil {
@@ -287,6 +296,7 @@ func printLogReceiver(w io.Writer, r api.LogReceiver, names map[string]string) {
 	}
 	row("CA", ca)
 	row("TLS name", dash(deref(r.TLSServerName)))
+	printLogDelivery(row, r)
 	row("Created", formatTimestamp(r.CreatedAt))
 	row("Updated", formatTimestamp(r.UpdatedAt))
 }
@@ -576,9 +586,10 @@ func (d logDeps) newTestCmd() *cobra.Command {
 		Use:   "test NAME",
 		Short: "Send a test event to a log receiver",
 		Long: "Send one event, with the message \"Lyngbak test event\", the way real logs go:\n" +
-			"from each region the receiver is on in, with its stored credentials. Lyngbak\n" +
-			"does not report here whether it arrived; look for it in the receiver. A change\n" +
-			"made a few seconds before may not be used yet.",
+			"from each region the receiver is on in, with its stored credentials. Waits up to\n" +
+			"30 seconds and says for each region whether it arrived, and why not. Fails\n" +
+			"unless it arrived everywhere; an older Lyngbak API does not say, and then it\n" +
+			"only sends. A change made a few seconds before may not be used yet.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.ExactArgs(1),
@@ -587,12 +598,11 @@ func (d logDeps) newTestCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			regions, err := client.TestLogReceiver(ctx, r.UUID)
+			sent, err := client.TestLogReceiver(ctx, r.UUID)
 			if err != nil {
 				return maybeDone(logPausedHint(err, r), "sent", "looking for it in the receiver")
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Test event for %s is on its way from %s; look for \"Lyngbak test event\" in the receiver.\n", r.Name, dash(strings.Join(regions, ", ")))
-			return nil
+			return reportLogTest(ctx, cmd, client, r, sent)
 		},
 	}
 }

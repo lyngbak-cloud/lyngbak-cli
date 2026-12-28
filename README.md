@@ -98,7 +98,8 @@ A linked repository always acts in its own workspace. A flag or variable naming 
 ```sh
 pass show search | lyngbak log-receivers create search --endpoint https://search.example.com:9200 \
   --index 'logs-{app}' --auth basic --credentials-file -    # username=... and password=... lines
-lyngbak log-receivers test search
+lyngbak log-receivers test search                           # waits for the answer; fails if it did not arrive
+lyngbak log-receivers get search                            # settings, delivery state, last error, waiting lines
 lyngbak log-receivers off search --project staging          # or --app, --service, or --all
 lyngbak log-storage off --app my-app                        # Lyngbak no longer keeps this app's new lines
 lyngbak log-receivers routing                               # where the logs of everything go
