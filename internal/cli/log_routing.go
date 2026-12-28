@@ -53,14 +53,22 @@ func (d logDeps) newRoutingCmd() *cobra.Command {
 			if jsonOutput(cmd) {
 				return printJSON(cmd, routing)
 			}
-			return renderLogRouting(cmd, routing)
+			apps, err := client.ListLogWorkloads(ctx)
+			if err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "The app names that --app takes could not be read (%v), so apps are shown by their labels.\n", err)
+			}
+			return renderLogRouting(cmd, routing, apps)
 		},
 	})
 	cmd.Flags().StringVarP(&project, "project", "p", "", "Only this project (name or UUID)")
 	return cmd
 }
 
-func renderLogRouting(cmd *cobra.Command, routing *api.LogRouting) error {
+func renderLogRouting(cmd *cobra.Command, routing *api.LogRouting, apps []api.LogWorkload) error {
+	names := map[string]string{}
+	for _, a := range apps {
+		names[strings.ToLower(a.UUID)] = a.Name
+	}
 	headers := []string{"level", "name", "Lyngbak logs"}
 	columns := []string{api.LogStorageColumn}
 	for _, r := range routing.Receivers {
@@ -73,7 +81,11 @@ func renderLogRouting(cmd *cobra.Command, routing *api.LogRouting) error {
 	}
 	tbl := output.NewTable(headers)
 	for _, row := range routing.Rows {
-		cells := []string{logLevelNoun(row.Level), row.Name}
+		name := row.Name
+		if n := names[strings.ToLower(row.UUID)]; n != "" {
+			name = n
+		}
+		cells := []string{logLevelNoun(row.Level), name}
 		for _, column := range columns {
 			cells = append(cells, logCellLabel(row.Cells[column]))
 		}

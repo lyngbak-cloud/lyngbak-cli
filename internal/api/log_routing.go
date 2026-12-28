@@ -61,6 +61,7 @@ type LogRoutingChange struct {
 
 type LogWorkload struct {
 	UUID      string       `json:"uuid"`
+	Name      string       `json:"name"`
 	PublicURL string       `json:"public_url"`
 	Region    *Region      `json:"region"`
 	Workers   []struct{}   `json:"workers"`

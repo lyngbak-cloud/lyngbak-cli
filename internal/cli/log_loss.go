@@ -103,6 +103,9 @@ func findLogLoss(ctx context.Context, client *api.Client, before, after logView,
 				unsure = append(unsure, s.name)
 			}
 		}
+		if app := facts.apps[strings.ToLower(row.UUID)]; app.Name != "" {
+			row.Name = app.Name
+		}
 		name := after.label(row)
 		if len(lost) > 0 {
 			if anyKept {
