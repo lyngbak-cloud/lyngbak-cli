@@ -66,6 +66,7 @@ type logServer struct {
 	readStatus  int
 	readBody    string
 	dropWrites  bool
+	dropFirst   bool
 }
 
 func routedRow(level, uuid, name, project string, cells ...string) api.LogRoutingRow {
@@ -147,7 +148,8 @@ func newLogServer(t *testing.T) *logServer {
 			}
 		}
 		switch {
-		case r.Method != http.MethodGet && s.dropWrites:
+		case r.Method != http.MethodGet && (s.dropWrites || s.dropFirst):
+			s.dropFirst = false
 			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
 				_ = conn.Close()
 			}

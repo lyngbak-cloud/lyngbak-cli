@@ -547,13 +547,28 @@ func TestLogLossReadsOnlySoMuch(t *testing.T) {
 }
 
 func TestLogChangeOverTheRateLimit(t *testing.T) {
-	commands := [][]string{storage("on", "--all"), receivers("off", "search", "--project", "shop"), receivers("update", "search", "--name", "x"), receivers("delete", "search", "--yes"),
-		receivers("create", "x", "--endpoint", "https://es.example.com", "--index", "i")}
+	commands := [][]string{storage("on", "--all"), receivers("off", "search", "--project", "shop"), receivers("update", "search", "--name", "x"), receivers("delete", "search", "--yes")}
 	for _, args := range commands {
 		for header, want := range map[string]string{"130": "try again in 2m10s", "": "try again in a few minutes"} {
 			srv := setupLogs(t)
 			srv.status, srv.errBody, srv.retryAfter = 429, `{"error":"Too many requests"}`, header
 			wantFailure(t, runLogCmd(t, args, srv.URL, false, ""), exit.CodeNetwork, "Too many requests", "nothing was changed", want)
+		}
+		srv := setupLogs(t)
+		srv.dropFirst, srv.status = true, 429
+		r := runLogCmd(t, args, srv.URL, false, "")
+		wantFailure(t, r, exit.CodeNetwork, "it may have been")
+		if reqs, _ := srv.writes(); len(reqs) != 1 {
+			t.Errorf("sent again after a lost answer, so a 429 proves nothing: %v", reqs)
+		}
+	}
+	for _, lost := range []bool{false, true} {
+		srv := setupLogs(t)
+		srv.dropFirst, srv.status, srv.errBody, srv.retryAfter = lost, 429, `{"error":"Too many requests"}`, "130"
+		r := runLogCmd(t, receivers("create", "x", "--endpoint", "https://es.example.com", "--index", "i"), srv.URL, false, "")
+		wantFailure(t, r, exit.CodeNetwork, "Too many requests", "may exist already", "check with: lyngbak log-receivers", "try again in 2m10s")
+		if strings.Contains(r.err.Error(), "nothing was changed") {
+			t.Errorf("lost = %v: err = %v", lost, r.err)
 		}
 	}
 }

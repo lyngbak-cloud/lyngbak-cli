@@ -77,7 +77,7 @@ func logAPIError(err error) error {
 	return err
 }
 
-func logWriteError(err error) error {
+func logWriteError(err error, outcome string) error {
 	var refused *api.APIError
 	if !errors.As(err, &refused) || refused.StatusCode != http.StatusTooManyRequests {
 		return logAPIError(err)
@@ -86,7 +86,7 @@ func logWriteError(err error) error {
 	if refused.RetryAfter > 0 {
 		when = "in " + refused.RetryAfter.String()
 	}
-	return exit.Wrap(exitCodeOf(err), fmt.Errorf("%w; nothing was changed; try again %s", err, when))
+	return exit.Wrap(exitCodeOf(err), fmt.Errorf("%w; %s; try again %s", err, outcome, when))
 }
 
 func logReadError(err error) error {
@@ -367,7 +367,7 @@ func (d logDeps) create(cmd *cobra.Command, rawName string, f logReceiverFlags, 
 	}
 	r, err := client.CreateLogReceiver(ctx, req)
 	if err != nil {
-		return maybeDone(logWriteError(err), "created", "lyngbak log-receivers")
+		return maybeDone(logWriteError(err, "the log receiver may exist already, check with: lyngbak log-receivers"), "created", "lyngbak log-receivers")
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Created log receiver %s → %s (sign-in: %s; %s for the workspace; %s).\n", r.Name, dash(logTarget(*r, names)), in.auth, logDefault(*r), logReceiverState(*r))
 	fmt.Fprintf(cmd.ErrOrStderr(), "Check that logs arrive with: lyngbak log-receivers test %s\n", r.Name)
@@ -524,7 +524,7 @@ func (d logDeps) update(cmd *cobra.Command, ident string, f logReceiverFlags, na
 		changes = append(changes, "credentials replaced ("+auth+")")
 	}
 	if _, err := client.UpdateLogReceiver(ctx, r.UUID, req); err != nil {
-		return maybeDone(logWriteError(err), "changed", "lyngbak log-receivers get "+r.Name)
+		return maybeDone(logWriteError(err, "nothing was changed"), "changed", "lyngbak log-receivers get "+r.Name)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Updated log receiver %s: %s.\n", r.Name, strings.Join(changes, "; "))
 	return nil
@@ -561,7 +561,7 @@ func (d logDeps) newDeleteCmd() *cobra.Command {
 				return err
 			}
 			if err := client.DeleteLogReceiver(ctx, r.UUID); err != nil {
-				return maybeDone(logWriteError(err), "deleted", "lyngbak log-receivers")
+				return maybeDone(logWriteError(err, "nothing was changed"), "deleted", "lyngbak log-receivers")
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Deleted log receiver %s.\n", r.Name)
 			return nil
