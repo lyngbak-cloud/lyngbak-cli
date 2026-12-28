@@ -59,6 +59,9 @@ type logServer struct {
 	stacksDown  bool
 	domains     map[string]string
 	domainsDown bool
+	extraReads  int
+	limitAfter  int
+	retryAfter  string
 	errBody     string
 	readStatus  int
 	readBody    string
@@ -132,12 +135,26 @@ func newLogServer(t *testing.T) *logServer {
 		s.bodies = append(s.bodies, string(b))
 		s.mu.Unlock()
 		logPath := strings.HasPrefix(r.URL.Path, "/log_")
+		if strings.HasPrefix(r.URL.Path, "/stacks") || strings.HasSuffix(r.URL.Path, "/domains") {
+			s.mu.Lock()
+			s.extraReads++
+			over := s.limitAfter > 0 && s.extraReads > s.limitAfter
+			s.mu.Unlock()
+			if over {
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":"Too many requests"}`))
+				return
+			}
+		}
 		switch {
 		case r.Method != http.MethodGet && s.dropWrites:
 			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
 				_ = conn.Close()
 			}
 		case r.Method != http.MethodGet && s.status != 0:
+			if s.retryAfter != "" {
+				w.Header().Set("Retry-After", s.retryAfter)
+			}
 			w.WriteHeader(s.status)
 			_, _ = w.Write([]byte(s.errBody))
 		case r.Method == http.MethodGet && logPath && s.readStatus != 0:

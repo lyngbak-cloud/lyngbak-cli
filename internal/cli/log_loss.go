@@ -7,12 +7,15 @@ package cli
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/api"
 )
+
+const logReadLimit = 50
 
 type logLoss struct{ lost, unsure, unread, notes []string }
 
@@ -40,10 +43,33 @@ func (l logLoss) items() []string {
 	return items
 }
 
-func (l *logLoss) couldNotRead(what string, err error) {
-	if reason := what + " could not be read: " + err.Error(); !slices.Contains(l.unread, reason) {
-		l.unread = append(l.unread, reason)
+type logReader struct {
+	loss    *logLoss
+	reads   int
+	stopped error
+}
+
+func (r *logReader) read(what string, get func() error) error {
+	if r.stopped != nil {
+		return r.stopped
 	}
+	if r.reads == logReadLimit {
+		r.stopped = fmt.Errorf("the check stops after %d requests, to leave room for the change itself", logReadLimit)
+		r.loss.unread = append(r.loss.unread, r.stopped.Error())
+		return r.stopped
+	}
+	r.reads++
+	err := get()
+	if err == nil {
+		return nil
+	}
+	if api.StatusCode(err) == http.StatusTooManyRequests {
+		r.stopped = err
+	}
+	if reason := what + " could not be read: " + err.Error(); !slices.Contains(r.loss.unread, reason) {
+		r.loss.unread = append(r.loss.unread, reason)
+	}
+	return err
 }
 
 func findLogLoss(ctx context.Context, client *api.Client, before, after logView, everywhere bool) logLoss {
@@ -109,10 +135,12 @@ func logAnswerChanges(before, after logView, s logSource) bool {
 
 func readLogFacts(ctx context.Context, client *api.Client, services bool, loss *logLoss) logFacts {
 	facts := logFacts{apps: map[string]api.LogWorkload{}, regions: map[string]string{}, crons: map[string]bool{}}
-	apps, err := client.ListLogWorkloads(ctx)
-	if err != nil {
-		loss.couldNotRead("the apps", err)
-	}
+	reader := &logReader{loss: loss}
+	var apps []api.LogWorkload
+	_ = reader.read("the apps", func() (err error) {
+		apps, err = client.ListLogWorkloads(ctx)
+		return err
+	})
 	for _, a := range apps {
 		id := strings.ToLower(a.UUID)
 		facts.apps[id] = a
@@ -121,25 +149,23 @@ func readLogFacts(ctx context.Context, client *api.Client, services bool, loss *
 		}
 	}
 	if services {
-		list, err := client.ListServices(ctx)
-		if err != nil {
-			loss.couldNotRead("the services", err)
-		}
+		var list []api.Service
+		_ = reader.read("the services", func() (err error) {
+			list, err = client.ListServices(ctx)
+			return err
+		})
 		for _, s := range list {
 			facts.crons[strings.ToLower(s.UUID)] = s.ServiceType == "cronjob"
 		}
 	}
 
-	stacks := sync.OnceValues(func() (map[string][]string, error) {
-		members, err := readLogStacks(ctx, client)
-		if err != nil {
-			loss.couldNotRead("the stacks", err)
-		}
-		return members, err
-	})
+	stacks := sync.OnceValues(func() (map[string][]string, error) { return readLogStacks(ctx, client, reader) })
 	facts.stackOf = func(uuid string) ([]string, error) {
 		members, err := stacks()
-		return members[uuid], err
+		if stack, ok := members[uuid]; ok {
+			return stack, nil
+		}
+		return nil, err
 	}
 	type answer struct {
 		names []string
@@ -150,9 +176,10 @@ func readLogFacts(ctx context.Context, client *api.Client, services bool, loss *
 		a, ok := read[uuid]
 		if !ok {
 			var domains []api.Domain
-			if domains, a.err = client.ListDomains(ctx, uuid); a.err != nil {
-				loss.couldNotRead("the domains of an app", a.err)
-			}
+			a.err = reader.read("the domains of an app", func() (err error) {
+				domains, err = client.ListDomains(ctx, uuid)
+				return err
+			})
 			for _, domain := range domains {
 				a.names = append(a.names, domain.Name)
 			}
@@ -163,16 +190,22 @@ func readLogFacts(ctx context.Context, client *api.Client, services bool, loss *
 	return facts
 }
 
-func readLogStacks(ctx context.Context, client *api.Client) (map[string][]string, error) {
-	list, err := client.ListStacks(ctx)
-	if err != nil {
+func readLogStacks(ctx context.Context, client *api.Client, reader *logReader) (map[string][]string, error) {
+	var list []api.Stack
+	if err := reader.read("the stacks", func() (err error) {
+		list, err = client.ListStacks(ctx)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	members := map[string][]string{}
 	for _, listed := range list {
-		stack, err := client.GetStack(ctx, listed.UUID)
-		if err != nil {
-			return nil, err
+		var stack *api.Stack
+		if err := reader.read("the stacks", func() (err error) {
+			stack, err = client.GetStack(ctx, listed.UUID)
+			return err
+		}); err != nil {
+			return members, err
 		}
 		var items []string
 		for _, item := range stack.Services {

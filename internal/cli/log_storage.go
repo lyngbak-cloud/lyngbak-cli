@@ -16,10 +16,10 @@ import (
 	"github.com/lyngbak-cloud/lyngbak-cli/internal/exit"
 )
 
-const logScopeHelp = "Say what to change with one of --project, --app, --service or --all (the whole\n" +
-	"workspace); a linked directory, $LYNGBAK_APP or $LYNGBAK_PROJECT do not choose\n" +
-	"it. The closest setting wins: the app or service, then its project, then the\n" +
-	"workspace.\n" +
+const logScopeHelp = "A linked directory, a saved project, $LYNGBAK_APP and $LYNGBAK_PROJECT play no\n" +
+	"part: an app or service is looked up in the whole workspace, and a name that\n" +
+	"matches twice needs its UUID. The closest setting wins: the app or\n" +
+	"service, then its project, then the workspace.\n" +
 	"See the result with: lyngbak log-receivers routing"
 
 func newLogStorageCmd() *cobra.Command {
@@ -36,13 +36,20 @@ func newLogStorageCmdWith(newClient clientFactory, interactive func(io.Reader) b
 			"service. While it is off, new lines are not kept by Lyngbak and cannot be read\n" +
 			"back later; log receivers still get them. Build logs are always stored, and so\n" +
 			"are the logs of apps and services on the free tier.\n\n" +
-			logScopeHelp + "\n\n" + logSignInHelp,
+			logScopeChoices(true) + logScopeHelp + "\n\n" + logSignInHelp,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
 	cmd.PersistentFlags().StringVarP(&workspace, "workspace", "w", "", "Workspace UUID for this command (overrides $LYNGBAK_WORKSPACE and the pinned one)")
 	cmd.AddCommand(d.newStorageSwitchCmd("on"), d.newStorageSwitchCmd("off"), d.newStorageSwitchCmd("inherit"))
 	return cmd
+}
+
+func logScopeChoices(all bool) string {
+	if all {
+		return "Say what to change with one of --project, --app, --service or --all (the whole\nworkspace).\n"
+	}
+	return "Say what to change with one of --project, --app or --service.\n"
 }
 
 type logScopeFlags struct {
@@ -73,6 +80,8 @@ func (f *logScopeFlags) check(cmd *cobra.Command, value string) error {
 		given = append(given, "--all")
 	}
 	switch {
+	case len(given) == 0 && value == "inherit":
+		return exit.New(exit.CodeUsage, "say what to change with one of --project PROJECT, --app APP or --service SERVICE")
 	case len(given) == 0:
 		return exit.New(exit.CodeUsage, "say what to change with one of --project PROJECT, --app APP, --service SERVICE, or --all for the whole workspace")
 	case len(given) > 1:
@@ -85,35 +94,28 @@ func (f *logScopeFlags) check(cmd *cobra.Command, value string) error {
 
 type logScope struct{ level, uuid, label string }
 
-func (f *logScopeFlags) resolve(ctx context.Context, cmd *cobra.Command, client *api.Client, view logView) (logScope, error) {
+func (f *logScopeFlags) resolve(ctx context.Context, client *api.Client, view logView) (logScope, error) {
 	switch {
 	case f.app != "":
-		app, err := resolveApp(ctx, client, f.app, "", client.Workspace(), cmd.ErrOrStderr())
-		if err != nil && strings.HasSuffix(err.Error(), "; pass --project") {
-			return logScope{}, exit.New(exit.CodeUsage, strings.TrimSuffix(err.Error(), "--project")+"its UUID, see: lyngbak apps")
-		}
+		apps, err := client.ListApps(ctx, api.ListAppsOptions{WorkspaceID: client.Workspace()})
 		if err != nil {
 			return logScope{}, err
 		}
-		return newLogScope("app", app.UUID, app.Name)
+		found := make([]logCandidate, len(apps))
+		for i, a := range apps {
+			found[i] = logCandidate{a.UUID, a.Name, "", a.ProjectID}
+		}
+		return pickLogScope("app", f.app, found, client, view)
 	case f.service != "":
 		services, err := client.ListServices(ctx)
 		if err != nil {
 			return logScope{}, err
 		}
-		items := make([]api.Addon, len(services))
+		found := make([]logCandidate, len(services))
 		for i, s := range services {
-			items[i] = s.AsAddon()
+			found[i] = logCandidate{s.UUID, s.Name, s.Label, s.ProjectID}
 		}
-		ident := strings.TrimSpace(f.service)
-		found, ok, byLabel := matchDB(items, ident)
-		if !ok && len(byLabel) > 1 {
-			return logScope{}, exit.New(exit.CodeUsage, fmt.Sprintf("more than one service is labelled %q; use its name or UUID, see: lyngbak services", ident))
-		}
-		if !ok {
-			return logScope{}, exit.New(exit.CodeNotFound, fmt.Sprintf("workspace %s has no service %q; list them with: lyngbak services", boundWorkspaceLabel(client), ident))
-		}
-		return newLogScope("service", found.UUID, found.Name)
+		return pickLogScope("service", f.service, found, client, view)
 	case f.project != "":
 		projects, err := client.ListProjects(ctx)
 		if err != nil {
@@ -132,6 +134,41 @@ func (f *logScopeFlags) resolve(ctx context.Context, cmd *cobra.Command, client 
 	return logScope{"workspace", row.UUID, "workspace " + boundWorkspaceLabel(client)}, nil
 }
 
+type logCandidate struct{ uuid, name, label, project string }
+
+func pickLogScope(level, ident string, all []logCandidate, client *api.Client, view logView) (logScope, error) {
+	ident = strings.TrimSpace(ident)
+	projectOf := func(c logCandidate) string {
+		if row, ok := view.row("project", c.project); ok {
+			return row.Name
+		}
+		return dash(c.project)
+	}
+	for _, matches := range []func(logCandidate) bool{
+		func(c logCandidate) bool { return strings.EqualFold(c.uuid, ident) },
+		func(c logCandidate) bool { return c.name == ident },
+		func(c logCandidate) bool { return c.label != "" && strings.EqualFold(c.label, ident) },
+	} {
+		var found []logCandidate
+		var where []string
+		for _, c := range all {
+			if matches(c) {
+				found = append(found, c)
+				where = append(where, fmt.Sprintf("%s (project %s)", c.uuid, projectOf(c)))
+			}
+		}
+		if len(found) > 1 {
+			return logScope{}, exit.New(exit.CodeUsage, fmt.Sprintf("%d %ss match %q; pass the UUID: %s", len(found), level, ident, strings.Join(where, ", ")))
+		}
+		if len(found) == 1 {
+			scope, err := newLogScope(level, found[0].uuid, found[0].name)
+			scope.label += " (project " + projectOf(found[0]) + ")"
+			return scope, err
+		}
+	}
+	return logScope{}, exit.New(exit.CodeNotFound, fmt.Sprintf("workspace %s has no %s %q; list them with: lyngbak %ss", boundWorkspaceLabel(client), level, ident, level))
+}
+
 func newLogScope(level, uuid, name string) (logScope, error) {
 	if uuid == "" {
 		return logScope{}, exit.New(exit.CodeGeneral, "lyngbak API returned an invalid response: "+level+" has no uuid")
@@ -140,7 +177,7 @@ func newLogScope(level, uuid, name string) (logScope, error) {
 }
 
 func (d logDeps) newStorageSwitchCmd(value string) *cobra.Command {
-	return d.newSwitchCmd(value, "(--project PROJECT | --app APP | --service SERVICE | --all)", cobra.NoArgs,
+	return d.newSwitchCmd(value, "", cobra.NoArgs,
 		map[string]string{
 			"on":      "Store logs in Lyngbak",
 			"off":     "Stop storing logs in Lyngbak",
@@ -152,7 +189,7 @@ func (d logDeps) newStorageSwitchCmd(value string) *cobra.Command {
 }
 
 func (d logDeps) newReceiverSwitchCmd(value string) *cobra.Command {
-	return d.newSwitchCmd(value, "NAME (--project PROJECT | --app APP | --service SERVICE | --all)", cobra.ExactArgs(1),
+	return d.newSwitchCmd(value, "NAME ", cobra.ExactArgs(1),
 		map[string]string{
 			"on":      "Send logs to a receiver",
 			"off":     "Stop sending logs to a receiver",
@@ -167,10 +204,14 @@ func (d logDeps) newReceiverSwitchCmd(value string) *cobra.Command {
 func (d logDeps) newSwitchCmd(value, use string, args cobra.PositionalArgs, short, about string) *cobra.Command {
 	var f logScopeFlags
 	var yes bool
+	scopes := "(--project PROJECT | --app APP | --service SERVICE | --all)"
+	if value == "inherit" {
+		scopes = strings.Replace(scopes, " | --all", "", 1)
+	}
 	cmd := &cobra.Command{
-		Use:           value + " " + use,
+		Use:           value + " " + use + scopes,
 		Short:         short,
-		Long:          short + ".\n\n" + about + logScopeHelp,
+		Long:          short + ".\n\n" + about + logScopeChoices(value != "inherit") + logScopeHelp,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          args,
@@ -179,6 +220,9 @@ func (d logDeps) newSwitchCmd(value, use string, args cobra.PositionalArgs, shor
 		},
 	}
 	f.bind(cmd)
+	if value == "inherit" {
+		_ = cmd.Flags().MarkHidden("all")
+	}
 	if value != "on" {
 		cmd.Long += "\n\nAsks first when some logs would then be kept nowhere, and names those apps;\n--yes skips the question, and prints them as a warning."
 		if value == "off" {
@@ -210,7 +254,7 @@ func (d logDeps) setLogCell(cmd *cobra.Command, args []string, value string, f l
 		return logReadError(err)
 	}
 	before := newLogView(routing, receivers)
-	scope, err := f.resolve(ctx, cmd, client, before)
+	scope, err := f.resolve(ctx, client, before)
 	if err != nil {
 		return err
 	}
@@ -233,7 +277,7 @@ func (d logDeps) setLogCell(cmd *cobra.Command, args []string, value string, f l
 	}
 	changed, err := client.UpdateLogRouting(ctx, []api.LogRoutingChange{{Level: scope.level, UUID: scope.uuid, Column: column, Value: value}})
 	if err != nil {
-		return maybeDone(logAPIError(err), "changed", "lyngbak log-receivers routing")
+		return maybeDone(logWriteError(err), "changed", "lyngbak log-receivers routing")
 	}
 	already := ""
 	if len(changed) == 0 {

@@ -104,7 +104,7 @@ lyngbak log-storage off --app my-app                        # Lyngbak no longer 
 lyngbak log-receivers routing                               # where the logs of everything go
 ```
 
-The closest setting wins: the app or service, then its project, then the workspace; `inherit` clears one. `on`, `off` and `inherit` need one of `--project`, `--app`, `--service` or `--all` (the whole workspace); a linked directory or `LYNGBAK_APP` does not choose it. `off --all`, and any change after which some logs would be kept nowhere, asks first and names the apps; `--yes` skips the question and prints them as a warning. Logs on the free tier are always stored and never sent. These commands need a personal sign-in or token, because a workspace API token cannot hold the permission.
+The closest setting wins: the app or service, then its project, then the workspace; `inherit` clears one. `on` and `off` need one of `--project`, `--app`, `--service` or `--all` (the whole workspace), `inherit` one of the first three; a linked directory, a saved project, `LYNGBAK_APP` and `LYNGBAK_PROJECT` play no part. `off --all`, and any change after which some logs would be kept nowhere, asks first and names the apps; `--yes` skips the question and prints them as a warning. Logs on the free tier are always stored and never sent. These commands need a personal sign-in or token, because a workspace API token cannot hold the permission.
 
 ## Safety
 
