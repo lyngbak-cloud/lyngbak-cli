@@ -108,6 +108,9 @@ func newAddonsServer(t *testing.T) *addonsServer {
 				s.mu.Lock()
 				s.query = r.URL.RawQuery
 				s.mu.Unlock()
+				if s.logs == "[]" {
+					w.Header().Set("X-Log-Storage", "off")
+				}
 				_, _ = w.Write([]byte(s.logs))
 				return
 			}

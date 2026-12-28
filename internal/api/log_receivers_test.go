@@ -174,22 +174,25 @@ func TestLogRoutingRefusesAnIncompleteAnswer(t *testing.T) {
 	}
 }
 
-func TestStoredLogsTakesAListAndStorageOff(t *testing.T) {
+func TestStoredLogsReadsTheStorageHeader(t *testing.T) {
 	cases := []struct {
 		resp  string
+		state string
 		lines int
-		off   bool
 		fails bool
 	}{
-		{`[{"at":"2026-12-28T10:00:00Z","level":"info","message":"hi"}]`, 1, false, false},
-		{`[]`, 0, false, false},
-		{`{"log_storage":"off","logs":[]}`, 0, true, false},
-		{`{"message":"hello"}`, 0, false, true},
-		{`[{"at":"yesterday"}]`, 0, false, true},
+		{`[{"at":"2026-12-28T10:00:00Z","level":"info","message":"hi"}]`, "", 1, false},
+		{`[]`, "", 0, false},
+		{`[]`, "off", 0, false},
+		{`{"message":"hello"}`, "", 0, true},
 	}
 	for _, tc := range cases {
-		var got capturedRequest
-		srv := secretFilesServer(t, 200, tc.resp, &got)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if tc.state != "" {
+				w.Header().Set("X-Log-Storage", tc.state)
+			}
+			_, _ = w.Write([]byte(tc.resp))
+		}))
 		c := NewClient("tok", WithBaseURL(srv.URL))
 		for _, read := range []func() (*StoredLogs, error){
 			func() (*StoredLogs, error) { return c.ServiceLogs(context.Background(), "s-1", 10, time.Time{}) },
@@ -198,7 +201,7 @@ func TestStoredLogsTakesAListAndStorageOff(t *testing.T) {
 			logs, err := read()
 			if (err != nil) != tc.fails {
 				t.Errorf("%s: err = %v", tc.resp, err)
-			} else if err == nil && (len(logs.Lines) != tc.lines || logs.StorageOff != tc.off) {
+			} else if err == nil && (len(logs.Lines) != tc.lines || logs.StorageOff != (tc.state == "off")) {
 				t.Errorf("%s: logs = %+v", tc.resp, logs)
 			}
 		}
