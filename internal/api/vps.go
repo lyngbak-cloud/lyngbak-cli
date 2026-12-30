@@ -475,7 +475,7 @@ func (c *Client) DeleteVPS(ctx context.Context, uuid string) error {
 	return c.send(ctx, http.MethodDelete, vpsPath(uuid), nil, nil)
 }
 
-// VPSAction calls POST /vps/{uuid}/{action}: start, stop or retry.
+// VPSAction calls POST /vps/{uuid}/{action}: start, stop, restart or retry.
 func (c *Client) VPSAction(ctx context.Context, uuid, action string) (*VPS, error) {
 	var v VPS
 	return &v, c.send(ctx, http.MethodPost, vpsPath(uuid)+"/"+action, nil, &v)

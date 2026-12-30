@@ -50,7 +50,7 @@ func newVPSCmdWith(newClient clientFactory, interactive func(io.Reader) bool) *c
 	cmd.Flags().StringVar(&project, "project", "", "Only the machines of this project (name or UUID)")
 	cmd.PersistentFlags().StringVarP(&workspace, "workspace", "w", "", "Workspace UUID for this command (overrides $LYNGBAK_WORKSPACE and the pinned one)")
 	cmd.AddCommand(d.newListCmd(), d.newGetCmd(), d.newCreateCmd(), d.newUpdateCmd(), d.newDeleteCmd(),
-		d.newStartCmd(), d.newStopCmd(), d.newRetryCmd(), d.newResizeCmd(), d.newBackupsCmd(), d.newIPv4Cmd(),
+		d.newStartCmd(), d.newStopCmd(), d.newRestartCmd(), d.newRetryCmd(), d.newResizeCmd(), d.newBackupsCmd(), d.newIPv4Cmd(),
 		d.newSizesCmd(), d.newImagesCmd(), d.newFirewallCmd(),
 		d.newVolumesCmd(), d.newSnapshotsCmd(), d.newAddressesCmd(), d.newBalancersCmd(), d.newDatabasesCmd(),
 		d.newRoleCmd(), d.newIAMCmd())
@@ -543,6 +543,23 @@ func (d vpsDeps) newStopCmd() *cobra.Command {
 			}, func(s *vpsSession, m api.VPS) (*api.VPS, error) {
 				return s.client.VPSAction(s.ctx, m.UUID, "stop")
 			}, "Stopping")
+		})
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip the confirmation prompt")
+	return cmd
+}
+
+func (d vpsDeps) newRestartCmd() *cobra.Command {
+	var yes bool
+	cmd := vpsCommand("restart MACHINE", "Restart a running machine",
+		"Restart a running machine in place. It stays running and keeps its disk and\n"+
+			"its addresses, public IPv4 included.\n\nAsks first; --yes skips the prompt (required without a terminal).",
+		cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
+			return d.machineAct(cmd, args[0], func(s *vpsSession, m api.VPS) error {
+				return d.confirm(cmd, s, yes, "restart", fmt.Sprintf("machine %q", m.Label),
+					"what runs on it stops for a moment", "it keeps its disk and its addresses")
+			}, func(s *vpsSession, m api.VPS) (*api.VPS, error) {
+				return s.client.VPSAction(s.ctx, m.UUID, "restart")
+			}, "Restarting")
 		})
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip the confirmation prompt")
 	return cmd

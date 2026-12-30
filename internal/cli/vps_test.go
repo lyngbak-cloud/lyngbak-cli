@@ -404,3 +404,18 @@ func TestVPSRetryShowsThePriceAndAsks(t *testing.T) {
 		t.Errorf("err %v, mutations %q", r.err, srv.mutations())
 	}
 }
+
+func TestVPSRestartAsksAndSaysTheAddressesStay(t *testing.T) {
+	srv := setupVPS(t)
+	r := runVPSCmd(t, []string{"restart", "web"}, srv.URL, false, "")
+	if r.exitCode != exit.CodeUsage || len(srv.mutations()) != 0 {
+		t.Fatalf("exit %d, mutations %q", r.exitCode, srv.mutations())
+	}
+	r = runVPSCmd(t, []string{"restart", "web", "--yes"}, srv.URL, false, "")
+	if r.err != nil || strings.Join(srv.mutations(), "|") != "POST /vps/m-1/restart" {
+		t.Fatalf("err %v, mutations %q", r.err, srv.mutations())
+	}
+	if !strings.Contains(r.stderr, "it keeps its disk and its addresses") || !strings.Contains(r.stdout, "Restarting machine web; it is running") {
+		t.Errorf("stderr %q, stdout %q", r.stderr, r.stdout)
+	}
+}
