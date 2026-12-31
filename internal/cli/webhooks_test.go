@@ -30,7 +30,9 @@ const webhookDeploysJSON = `{"uuid":"w-1","name":"deploys","url":"https://exampl
 
 const webhookAllJSON = `{"uuid":"w-2","name":"everything","url":"https://hooks.example.org/in","enabled":false,` +
 	`"event_filter":["app_blocked","app_crash_loop","app_state_changed","app_stopped","app_unhealthy","certificate_expiring",` +
-	`"deploy_ended","deploy_started","domain_verified","quota_alert","scaling_limit_reached"],"app_uuids":[],"include_review_apps":false,` +
+	`"deploy_ended","deploy_started","domain_verified","quota_alert","scaling_limit_reached","database_disk_alert","database_unhealthy",` +
+	`"database_replica_rebuilt","vps_state_changed","vps_resized","vps_blocked","vps_balancer_unhealthy","vps_database_state_changed"],` +
+	`"app_uuids":[],"include_review_apps":false,` +
 	`"created_at":"2026-11-30T10:00:00Z","updated_at":"2026-11-30T10:00:00Z"}`
 
 const deliveryFailedJSON = `{"uuid":"0194d000-aaaa-7000-8000-000000000001","event_id":"e-1","event_type":"deploy_ended",` +
@@ -274,6 +276,20 @@ func TestWebhooksCreateWritesSecretFile(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %s: %s", want, body)
 		}
+	}
+}
+
+func TestWebhooksCreateTakesDatabaseAndVPSEvents(t *testing.T) {
+	srv := setupWebhooks(t)
+	r := runWebhooksCmd(t, []string{"create", "new", "--url", "https://example.com/new",
+		"--events", "database_unhealthy,vps_state_changed,vps_balancer_unhealthy",
+		"--secret-file", filepath.Join(t.TempDir(), "hook.secret")}, srv.URL, false, "")
+	if r.err != nil {
+		t.Fatalf("err = %v; stderr = %s", r.err, r.stderr)
+	}
+	body := srv.bodyOf("POST /webhooks")
+	if !strings.Contains(body, `"event_filter":["database_unhealthy","vps_balancer_unhealthy","vps_state_changed"]`) {
+		t.Errorf("body = %s", body)
 	}
 }
 

@@ -25,7 +25,9 @@ import (
 const webhookEventsHelp = "Events (--events, comma-separated or repeated, or \"all\"):\n" +
 	"  deploy_started, deploy_ended, app_unhealthy, app_crash_loop, app_stopped,\n" +
 	"  app_state_changed, app_blocked, scaling_limit_reached, certificate_expiring,\n" +
-	"  domain_verified, quota_alert"
+	"  domain_verified, quota_alert, database_disk_alert, database_unhealthy,\n" +
+	"  database_replica_rebuilt, vps_state_changed, vps_resized, vps_blocked,\n" +
+	"  vps_balancer_unhealthy, vps_database_state_changed"
 
 type webhooksDeps struct {
 	newClient   clientFactory

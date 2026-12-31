@@ -16,6 +16,8 @@ var WebhookEventTypes = []string{
 	"deploy_started", "deploy_ended",
 	"app_unhealthy", "app_crash_loop", "app_stopped", "app_state_changed", "app_blocked",
 	"scaling_limit_reached", "certificate_expiring", "domain_verified", "quota_alert",
+	"database_disk_alert", "database_unhealthy", "database_replica_rebuilt",
+	"vps_state_changed", "vps_resized", "vps_blocked", "vps_balancer_unhealthy", "vps_database_state_changed",
 }
 
 // Secret is set only in the create response; it cannot be read back. An
